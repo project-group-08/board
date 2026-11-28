@@ -54,9 +54,12 @@ export function WorkspacesPage() {
   if (session.data.needsProfile) {
     return (
       <NameDialog
-        onClose={() => router.replace("/")}
         onDone={(profile) => {
           queryClient.setQueryData(sessionKey, profile);
+        }}
+        onError={(error) => {
+          if (error instanceof AuthRequestError && error.status === 401)
+            router.replace(authHref("login"));
         }}
       />
     );

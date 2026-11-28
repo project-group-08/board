@@ -4,12 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef } from "react";
 
-import {
-  AuthDialogFrame,
-  AuthLink,
-  NameDialog,
-  authHref,
-} from "@/features/auth";
+import { AuthDialogFrame, AuthLink, authHref } from "@/features/auth";
 import { AuthRequestError, verifyEmailLink } from "@/shared/api";
 import { Button } from "@/shared/ui/button";
 
@@ -34,7 +29,7 @@ export function AuthConfirmPage() {
   }, [mutate]);
 
   useEffect(() => {
-    if (data && !data.needsProfile) router.replace("/w");
+    if (data) router.replace("/w");
   }, [data, router]);
 
   const invalidLink =
@@ -44,18 +39,6 @@ export function AuthConfirmPage() {
     : error
       ? "Не удалось подтвердить почту"
       : "Подтверждаем почту";
-
-  if (data?.needsProfile) {
-    return (
-      <NameDialog
-        onClose={() => router.replace("/")}
-        onDone={(profile) => {
-          queryClient.setQueryData(["auth", "session"], profile);
-          router.replace("/w");
-        }}
-      />
-    );
-  }
 
   return (
     <AuthDialogFrame

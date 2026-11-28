@@ -20,7 +20,7 @@ type AuthDialogFrameProps = Pick<
   | "initialFocus"
 > & {
   open: boolean;
-  onClose: () => void;
+  onClose?: () => void;
   standalone?: boolean;
 };
 
@@ -34,8 +34,10 @@ export function AuthDialogFrame({
   return (
     <Dialog
       open={open}
-      onOpenChange={(next) => {
-        if (!next) onClose();
+      onOpenChange={(next, details) => {
+        if (next) return;
+        if (onClose) onClose();
+        else details.cancel();
       }}
     >
       <DialogContent

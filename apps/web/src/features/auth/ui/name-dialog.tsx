@@ -19,10 +19,10 @@ import { AuthDialogFrame } from "./auth-dialog-frame";
 
 export function NameDialog({
   onDone,
-  onClose,
+  onError,
 }: {
   onDone: (profile: AuthSession) => void;
-  onClose: () => void;
+  onError: (error: Error) => void;
 }) {
   const nameInputRef = useRef<HTMLInputElement>(null);
   const {
@@ -35,6 +35,7 @@ export function NameDialog({
   });
   const save = useMutation({
     mutationFn: updateAuthProfile,
+    onError,
   });
   const { ref, ...usernameField } = register("username");
   const message =
@@ -49,7 +50,6 @@ export function NameDialog({
       description="Это имя увидят участники доски"
       showClose={false}
       initialFocus={nameInputRef}
-      onClose={onClose}
     >
       <form
         className="flex flex-col gap-6"
