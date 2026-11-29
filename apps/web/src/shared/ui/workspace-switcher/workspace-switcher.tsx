@@ -41,13 +41,17 @@ export const WorkspaceSwitcher = React.forwardRef<
       <div aria-hidden="true" className="shrink-0">
         <WorkspaceMark name={name} fallback={markFallback} src={markSrc} />
       </div>
-      <span className="flex min-w-0 flex-1 flex-col [overflow-wrap:anywhere]">
-        <span id={labelId} className="[font:var(--type-label)]">
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span
+          id={labelId}
+          title={name}
+          className="truncate [font:var(--type-label)]"
+        >
           {name}
         </span>
         <span
           id={metaId}
-          className="text-muted-foreground [font:var(--type-caption)]"
+          className="text-muted-foreground truncate [font:var(--type-caption)]"
         >
           {meta}
         </span>
@@ -56,6 +60,7 @@ export const WorkspaceSwitcher = React.forwardRef<
         aria-hidden="true"
         size={16}
         strokeWidth={1.5}
+        absoluteStrokeWidth
         className="text-muted-foreground shrink-0"
       />
     </button>
