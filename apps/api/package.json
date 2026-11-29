@@ -9,7 +9,7 @@
     "start": "node --env-file-if-exists=.env dist/main.js",
     "check-types": "tsc --noEmit",
     "lint": "oxlint --config ../../.oxlintrc.json .",
-    "test": "vitest run"
+    "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
     "@nestjs/bullmq": "catalog:",
