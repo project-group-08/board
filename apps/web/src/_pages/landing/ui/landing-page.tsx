@@ -2,8 +2,9 @@ import { ArrowRight, Group, ZoomInIcon } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 
+import { AuthEntry, AuthLink } from "@/features/auth";
 import { ThemeToggle } from "@/features/theme-toggle";
-import { Button } from "@/shared/ui/button";
+import { buttonVariants } from "@/shared/ui/button";
 import { CheckItem } from "@/shared/ui/check-item";
 import { Faq } from "@/shared/ui/faq";
 import { FeatureCard } from "@/shared/ui/feature-card";
@@ -25,6 +26,14 @@ const nav = [
   { label: "Вопросы", link: "faq" },
 ];
 export function LandingPage() {
+  return (
+    <AuthEntry>
+      <LandingContent />
+    </AuthEntry>
+  );
+}
+
+function LandingContent() {
   return (
     <div className="bg-(--color-background)">
       <div className="relative isolate pt-(--space-16)">
@@ -66,14 +75,17 @@ export function LandingPage() {
             }
             actions={
               <div className="flex w-auto gap-(--space-8)">
-                <Button
+                <AuthLink
+                  mode="login"
                   variant="ghost"
                   size="large"
                   className={`text-foreground inline-flex h-[36px] items-center px-[var(--space-24)] [font:var(--type-label)] ${focus}`}
                 >
                   Войти
-                </Button>{" "}
-                <Button variant="accent">Начать</Button>
+                </AuthLink>
+                <AuthLink mode="register" variant="accent">
+                  Начать
+                </AuthLink>
               </div>
             }
             mobileNavigation={
@@ -89,12 +101,22 @@ export function LandingPage() {
             }
             mobileActions={
               <div className="flex flex-col gap-(--space-8)">
-                <Button variant="accent" size="large" className="w-full">
+                <AuthLink
+                  mode="register"
+                  variant="accent"
+                  size="large"
+                  className="w-full"
+                >
                   Начать
-                </Button>
-                <Button variant="outline" size="large" className="w-full">
+                </AuthLink>
+                <AuthLink
+                  mode="login"
+                  variant="outline"
+                  size="large"
+                  className="w-full"
+                >
                   Войти
-                </Button>
+                </AuthLink>
               </div>
             }
             mobileThemeAction={
@@ -117,21 +139,28 @@ export function LandingPage() {
                   черновики и группирует идеи
                 </p>
                 <div className="m-auto mt-(--space-8) flex w-full flex-col gap-(--space-12) min-[600px]:w-auto min-[600px]:flex-row">
-                  <Button
+                  <AuthLink
+                    mode="register"
                     variant="accent"
                     size="large"
-                    trailingIcon={<ArrowRight />}
                     className="w-full min-[600px]:flex-1"
                   >
                     Создать доску
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="large"
-                    className="w-full min-[600px]:flex-1"
+                    <ArrowRight
+                      aria-hidden="true"
+                      className="size-4 shrink-0"
+                    />
+                  </AuthLink>
+                  <a
+                    href="#features"
+                    className={buttonVariants({
+                      variant: "ghost",
+                      size: "large",
+                      className: "w-full min-[600px]:flex-1",
+                    })}
                   >
                     Посмотреть возможности
-                  </Button>
+                  </a>
                 </div>
               </div>
               <Image
@@ -342,14 +371,15 @@ export function LandingPage() {
                   Создайте доску, отправьте ссылку коллегам и попросите ИИ
                   набросать первый черновик
                 </SectionDescription>
-                <Button
+                <AuthLink
+                  mode="register"
                   className="mt-(--space-16) w-full min-[600px]:w-auto"
                   variant="accent"
                   size="large"
-                  trailingIcon={<ArrowRight />}
                 >
                   Создать доску
-                </Button>
+                  <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
+                </AuthLink>
               </div>
             </div>
           </LandingSection>

@@ -63,25 +63,17 @@ export function SiteHeader({
         if (restoreFocus) buttonRef.current?.focus();
       }
     }
-    function onClick(event: MouseEvent) {
-      if (event.target instanceof Element) {
-        const link = event.target.closest("a[href]");
-        if (link && panelRef.current?.contains(link)) setOpen(false);
-      }
-    }
 
     update();
     window.addEventListener("resize", update);
     window.addEventListener("scroll", update, true);
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
-    document.addEventListener("click", onClick, true);
     return () => {
       window.removeEventListener("resize", update);
       window.removeEventListener("scroll", update, true);
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
-      document.removeEventListener("click", onClick, true);
     };
   }, [open]);
 
@@ -127,6 +119,16 @@ export function SiteHeader({
         <div
           ref={panelRef}
           id={panelId}
+          role="presentation"
+          onClick={(event) => {
+            if (
+              event.target instanceof Element &&
+              event.target.closest("a[href]")
+            ) {
+              if (event.defaultPrevented) buttonRef.current?.focus();
+              setOpen(false);
+            }
+          }}
           style={{ maxHeight: availableHeight }}
           className="border-border bg-background text-foreground absolute top-[calc(100%+var(--space-8))] -right-px -left-px z-10 overflow-y-auto rounded-[var(--radius-lg)] border p-[var(--space-16)] shadow-[var(--shadow-floating)] lg:hidden"
         >
