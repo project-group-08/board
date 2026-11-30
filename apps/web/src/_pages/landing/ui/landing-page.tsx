@@ -334,7 +334,7 @@ function LandingContent() {
                   align="left"
                   adaptiveSize="font-sans text-[28px]/[36px] font-medium tracking-[-0.02em] min-[600px]:[font:var(--type-heading-2)] min-[600px]:tracking-[var(--tracking-heading-2)]"
                 />
-                <div className="self-center border-y border-(--color-divider) py-[20px]">
+                <div className="self-start border-y border-(--color-divider) py-[20px]">
                   <Faq.Root>
                     <Faq.Item
                       value="transfer"

@@ -56,6 +56,13 @@ describe("Faq", () => {
     expect(button).toHaveAttribute("aria-expanded", "true");
     const panel = screen.getByRole("region", { name: "Первый вопрос" });
     expect(panel).toHaveTextContent("Первый ответ");
+    expect(panel).toHaveClass(
+      "h-[var(--accordion-panel-height)]",
+      "transition-[height]",
+      "data-starting-style:h-0",
+      "data-ending-style:h-0",
+      "motion-reduce:transition-none",
+    );
     expect(button).toHaveAttribute("aria-controls", panel.id);
     expect(panel).toHaveAttribute("aria-labelledby", button.id);
     await user.click(button);
