@@ -58,6 +58,20 @@ afterEach(() => {
 });
 afterAll(() => server.close());
 
+it("закрепляет блок FAQ сверху при изменении высоты ответа", () => {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <LandingPage />
+    </QueryClientProvider>,
+  );
+
+  const faq = screen.getByRole("button", {
+    name: "Можно ли перенести доски из другого сервиса?",
+  });
+  const section = faq.closest("#faq");
+  expect(section?.querySelector(".border-y")).toHaveClass("self-start");
+});
+
 it("запрашивает, повторно отправляет ссылку и позволяет исправить почту", async () => {
   const user = userEvent.setup();
   render(

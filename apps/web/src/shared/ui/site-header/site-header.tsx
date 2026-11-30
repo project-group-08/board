@@ -88,7 +88,10 @@ export function SiteHeader({
           aria-hidden="true"
           className="bg-border hidden h-[20px] w-px shrink-0 lg:block"
         />
-        <nav aria-label={navigationLabel} className="hidden lg:block">
+        <nav
+          aria-label={navigationLabel}
+          className="[&_a]:interaction-transition hidden lg:block"
+        >
           {navigation}
         </nav>
       </div>
@@ -132,7 +135,12 @@ export function SiteHeader({
           style={{ maxHeight: availableHeight }}
           className="border-border bg-background text-foreground absolute top-[calc(100%+var(--space-8))] -right-px -left-px z-10 overflow-y-auto rounded-[var(--radius-lg)] border p-[var(--space-16)] shadow-[var(--shadow-floating)] lg:hidden"
         >
-          <nav aria-label={navigationLabel}>{mobileNavigation}</nav>
+          <nav
+            aria-label={navigationLabel}
+            className="[&_a]:interaction-transition"
+          >
+            {mobileNavigation}
+          </nav>
           <div className="mt-[var(--space-16)]">{mobileActions}</div>
           <div className="border-border mt-[var(--space-16)] flex justify-end border-t pt-[var(--space-16)]">
             {mobileThemeAction}

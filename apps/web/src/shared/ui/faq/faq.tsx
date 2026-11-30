@@ -36,12 +36,12 @@ function Item({ value, question, answer, as: Heading = "h3" }: FaqItemProps) {
             aria-hidden="true"
             size={16}
             strokeWidth={2.25}
-            className="text-muted-foreground size-[16px] shrink-0 group-data-[panel-open]:rotate-180"
+            className="text-muted-foreground size-[16px] shrink-0 transition-transform duration-250 ease-in-out group-data-[panel-open]:rotate-180 motion-reduce:transition-none"
           />
         </Accordion.Trigger>
       </Accordion.Header>
-      <Accordion.Panel className="text-muted-foreground pt-[var(--space-8)] [overflow-wrap:anywhere] [font:var(--type-body)]">
-        {answer}
+      <Accordion.Panel className="text-muted-foreground h-[var(--accordion-panel-height)] overflow-hidden [overflow-wrap:anywhere] transition-[height] duration-250 ease-in-out [font:var(--type-body)] data-ending-style:h-0 data-starting-style:h-0 motion-reduce:transition-none">
+        <div className="pt-[var(--space-8)]">{answer}</div>
       </Accordion.Panel>
     </Accordion.Item>
   );
