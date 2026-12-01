@@ -12,7 +12,7 @@ export function SiteFooter({ brand, copyright }: SiteFooterProps) {
         <div className="text-foreground max-w-full min-w-0 [overflow-wrap:anywhere] [font:var(--type-label)]">
           {brand}
         </div>
-        <div className="text-muted-foreground max-w-full min-w-0 [overflow-wrap:anywhere] [font:var(--type-caption)]">
+        <div className="text-border max-w-full min-w-0 [overflow-wrap:anywhere] [font:var(--type-caption)]">
           {copyright}
         </div>
       </div>
