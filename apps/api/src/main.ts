@@ -17,8 +17,8 @@ async function bootstrap() {
   app.setGlobalPrefix("api");
   app.enableShutdownHooks();
 
-  const host =
-    config.get("NODE_ENV") === "production" ? "0.0.0.0" : "localhost";
+  const host = "0.0.0.0";
+
   await app.listen(4000, host);
 }
 
