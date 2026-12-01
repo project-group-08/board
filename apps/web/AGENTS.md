@@ -7,7 +7,7 @@ Next.js 16, FSD 2.1. Общие правила: [AGENTS.md](../../AGENTS.md).
 - `app/` лежит в корне `apps/web`: только маршруты Next. Файл маршрута ре-экспортирует страницу и, если нужно, её `metadata` или `generateMetadata`: `export { WorkspacesPage as default, metadata } from '@/_pages/workspaces'`. `metadata` объявляй в файле без `'use client'`: клиентская страница её не экспортирует. Логики, хуков и запросов в `app/` нет. Настройки сегмента (`dynamic`, `revalidate`) не заводи, пока не проверим их ре-экспорт на каркасе.
 - `layout.tsx` берёт раскладку из `@/_app/layouts`. В `error.tsx` первая строка `'use client'`.
 - В `next.config` стоит `output: 'standalone'`: из него собирается Docker-образ, папки `public` и `.next/static` копирует Dockerfile. Не убирай.
-- `proxy.ts` в корне `apps/web` делает только мягкий редирект на `/login` с возвратом, если нет refresh-cookie. Это не проверка прав.
+- В BOA-3 `/?auth=login` и `/?auth=register` открывают модалку на лендинге, а `/auth/confirm` проверяет ссылку из письма. После подтверждения открывается `/w`. Если после попытки обновить сессию API отвечает `401`, страница `/w` возвращает пользователя на `/?auth=login`. Права проверяет бэк. [ADR-0013](../../docs/adr/0013-auth-routes.md)
 - В `src/` только слои FSD сверху вниз: `_app`, `_pages`, `widgets`, `features`, `entities`, `shared`.
 
 ## Слои и импорты

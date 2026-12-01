@@ -3,6 +3,23 @@
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
+@utility interaction-transition {
+  transition-property:
+    color, background-color, border-color, box-shadow, opacity;
+  transition-duration: 0.25s;
+  transition-timing-function: ease-in-out;
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+}
+
+@layer base {
+  button {
+    @apply interaction-transition;
+  }
+}
+
 @theme inline {
   --color-background: var(--color-background);
   --color-foreground: var(--color-foreground);

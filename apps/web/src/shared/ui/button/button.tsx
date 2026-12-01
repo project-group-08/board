@@ -5,7 +5,7 @@ import * as React from "react";
 import { twMerge } from "tailwind-merge";
 
 const buttonVariantClasses = cva(
-  "box-border inline-flex cursor-pointer items-center justify-center gap-[8px] rounded-[var(--radius-md)] border border-transparent font-sans text-[14px]/[20px] font-medium whitespace-nowrap focus-visible:shadow-[var(--shadow-focus)] focus-visible:outline-2 focus-visible:outline-transparent disabled:cursor-not-allowed disabled:opacity-50 disabled:data-[loading=true]:opacity-80 [&[hidden]]:hidden",
+  "interaction-transition box-border inline-flex cursor-pointer items-center justify-center gap-[8px] rounded-[var(--radius-md)] border border-transparent font-sans text-[14px]/[20px] font-medium whitespace-nowrap focus-visible:shadow-[var(--shadow-focus)] focus-visible:outline-2 focus-visible:outline-transparent disabled:cursor-not-allowed disabled:opacity-50 disabled:data-[loading=true]:opacity-80 [&[hidden]]:hidden",
   {
     variants: {
       variant: {

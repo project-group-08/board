@@ -4,7 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SiteHeader } from ".";
 
-function example(preventEscape = false) {
+function example(
+  preventEscape = false,
+  onMobileNavigate?: React.MouseEventHandler<HTMLAnchorElement>,
+) {
   return (
     <SiteHeader
       brand={<a href="#home">Название</a>}
@@ -13,7 +16,7 @@ function example(preventEscape = false) {
       actions={<button>Действие</button>}
       themeAction={<button>Тема</button>}
       mobileNavigation={
-        <a href="#mobile">
+        <a href="#mobile" onClick={onMobileNavigate}>
           <span>Мобильная ссылка</span>
         </a>
       }
@@ -168,6 +171,23 @@ describe("SiteHeader", () => {
     await user.click(screen.getByText("Мобильная ссылка"));
     expect(screen.queryByText("Мобильная ссылка")).not.toBeInTheDocument();
     vi.unstubAllGlobals();
+  });
+
+  it("runs a compact menu link action before closing and restores focus", async () => {
+    vi.stubGlobal("innerWidth", 390);
+    const user = userEvent.setup();
+    const openDialog = vi.fn<React.MouseEventHandler<HTMLAnchorElement>>(
+      (event) => event.preventDefault(),
+    );
+    render(example(false, openDialog));
+
+    await user.click(screen.getByRole("button", { name: "Открыть меню" }));
+    screen.getByRole("link", { name: "Мобильная ссылка" }).focus();
+    await user.keyboard("{Enter}");
+
+    expect(openDialog).toHaveBeenCalledOnce();
+    expect(screen.queryByText("Мобильная ссылка")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Открыть меню" })).toHaveFocus();
   });
 
   it("closes at 1024 and stays closed after returning to 1023", async () => {
