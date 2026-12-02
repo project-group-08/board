@@ -20,6 +20,10 @@ import { SessionService } from "./session.service.js";
             ? new InMemoryMailTransport()
             : new SmtpTransport({
                 url: config.get<string>("SMTP_URL", "smtp://127.0.0.1:1025"),
+                startTls: config.get<"required" | "opportunistic" | "never">(
+                  "SMTP_STARTTLS",
+                  "required",
+                ),
               }),
       }),
     }),
