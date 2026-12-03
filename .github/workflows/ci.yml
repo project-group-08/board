@@ -39,11 +39,11 @@ jobs:
     needs: check
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 25
     environment: production
     concurrency:
       group: production
-      cancel-in-progress: false\
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
         with:
