@@ -33,3 +33,7 @@ export const LongText: Story = {
     </div>
   ),
 };
+
+export const Large: Story = {
+  args: { size: "large" },
+};
