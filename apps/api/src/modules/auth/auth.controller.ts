@@ -28,6 +28,7 @@ import {
 } from "@tabula/contracts/http/auth";
 
 import { AuthJsonGuard, AuthOriginGuard } from "./auth-request.guard.js";
+import { CurrentUser } from "./current-user.decorator.js";
 import { AuthService } from "./auth.service.js";
 import {
   ACCESS_COOKIE,
@@ -37,6 +38,8 @@ import {
   setSessionCookies,
 } from "./session-cookies.js";
 import { SessionService } from "./session.service.js";
+import { SessionGuard } from "./session.guard.js";
+import type { SessionUser } from "./session-request.js";
 
 @Controller("auth")
 export class AuthController {
@@ -108,18 +111,19 @@ export class AuthController {
   }
 
   @Get("session")
+  @UseGuards(SessionGuard)
   @Header("Cache-Control", "no-store")
   @ApiOkResponse({ standardSchema: AuthSessionSchema })
-  getProfile(@Headers("cookie") cookie: string | undefined) {
-    return this.auth.getProfile(readSessionCookie(cookie, ACCESS_COOKIE));
+  getProfile(@CurrentUser() user: SessionUser) {
+    return this.auth.getProfile(user);
   }
 
   @Patch("profile")
-  @UseGuards(AuthOriginGuard)
+  @UseGuards(AuthOriginGuard, SessionGuard)
   @Header("Cache-Control", "no-store")
   @ApiOkResponse({ standardSchema: AuthSessionSchema })
   updateProfile(
-    @Headers("cookie") cookie: string | undefined,
+    @CurrentUser() user: SessionUser,
     @Body({
       schema: UpdateAuthProfileSchema,
       pipes: [StandardSchemaValidationPipe],
@@ -127,7 +131,7 @@ export class AuthController {
     body: UpdateAuthProfile,
   ) {
     return this.auth.updateProfile(
-      readSessionCookie(cookie, ACCESS_COOKIE),
+      user,
       body.username,
     );
   }
