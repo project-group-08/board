@@ -5,6 +5,7 @@ import {
   type UpdateAuthProfile,
   type VerifyEmailLink,
 } from "@tabula/contracts/http/auth";
+import { queryOptions } from "@tanstack/react-query";
 
 export class AuthRequestError extends Error {
   constructor(
@@ -86,6 +87,18 @@ export async function readAuthSession() {
   return AuthSessionSchema.parse(
     await (await withSession("session", "GET")).json(),
   );
+}
+
+export function authSessionQueryOptions() {
+  return queryOptions({
+    queryKey: ["auth", "session"] as const,
+    queryFn: readAuthSession,
+    retry: false,
+    staleTime: 0,
+    refetchOnMount: "always",
+    // Проверка доступа должна завершаться ошибкой сети, а не ждать reconnect.
+    networkMode: "always",
+  });
 }
 
 export async function updateAuthProfile(body: UpdateAuthProfile) {
