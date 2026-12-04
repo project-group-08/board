@@ -4,12 +4,13 @@ import {
   Inject,
   Injectable,
   UnauthorizedException,
+  ServiceUnavailableException,
+  Logger,
 } from "@nestjs/common";
-import { ConfigService } from "@nestjs/config";
-import { Mailer } from "@nestjs/mail";
 import type { AuthSession } from "@tabula/contracts/http/auth";
 
 import { PrismaService } from "../../prisma/prisma.service.js";
+import { AuthEmailQueue } from "./auth-email.queue.js";
 import { createAuthToken, hashAuthToken } from "./auth-token.js";
 import { SessionService } from "./session.service.js";
 
@@ -26,8 +27,7 @@ export class AuthService {
 
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
-    @Inject(Mailer) private readonly mailer: Mailer,
-    @Inject(ConfigService) private readonly config: ConfigService,
+    @Inject(AuthEmailQueue) private readonly queue: AuthEmailQueue,
     @Inject(SessionService) private readonly sessions: SessionService,
   ) {}
 
@@ -40,31 +40,45 @@ export class AuthService {
       );
     }
 
-    const link = new URL(
-      "/auth/confirm",
-      this.config.getOrThrow<string>("APP_URL"),
-    );
     const token = createAuthToken();
-    link.hash = new URLSearchParams({ token }).toString();
-
+    const tokenHash = hashAuthToken(token);
+    const expiresAt = new Date(Date.now() + EMAIL_LINK_TTL);
     this.emailLinkCooldowns.add(normalizedEmail);
-    setTimeout(() => {
+    try {
+      await this.prisma.emailVerificationToken.create({
+        data: {
+          email: normalizedEmail,
+          token_hash: tokenHash,
+          expires_at: expiresAt,
+        },
+      });
+      try {
+        await this.queue.enqueue({
+          email: normalizedEmail,
+          token,
+          expiresAt: expiresAt.toISOString(),
+        });
+      } catch {
+        await this.prisma.emailVerificationToken
+          .updateMany({
+            where: { token_hash: tokenHash, used_at: null },
+            data: { revoked_at: new Date() },
+          })
+          .catch(() =>
+            Logger.error("Не удалось отозвать ссылку после ошибки очереди"),
+          );
+        throw new ServiceUnavailableException(
+          "Не удалось поставить письмо в очередь",
+        );
+      }
+    } catch (error) {
       this.emailLinkCooldowns.delete(normalizedEmail);
-    }, EMAIL_LINK_COOLDOWN).unref();
-
-    await this.prisma.emailVerificationToken.create({
-      data: {
-        email: normalizedEmail,
-        token_hash: hashAuthToken(token),
-        expires_at: new Date(Date.now() + EMAIL_LINK_TTL),
-      },
-    });
-
-    await this.mailer.send({
-      to: normalizedEmail,
-      subject: "Вход в Tabula",
-      text: `Перейдите по ссылке для входа: ${link.href}`,
-    });
+      throw error;
+    }
+    setTimeout(
+      () => this.emailLinkCooldowns.delete(normalizedEmail),
+      EMAIL_LINK_COOLDOWN,
+    ).unref();
   }
 
   verifyEmailLink(token: string) {

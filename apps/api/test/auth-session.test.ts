@@ -1,7 +1,6 @@
 import "reflect-metadata";
 import { createHash, randomBytes } from "node:crypto";
 
-import { InMemoryMailTransport, MailTransport } from "@nestjs/mail";
 import { Test } from "@nestjs/testing";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -55,8 +54,6 @@ async function setup(database: ReturnType<typeof mockDatabase>) {
   const module = await Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(PrismaService)
     .useValue(database)
-    .overrideProvider(MailTransport)
-    .useValue(new InMemoryMailTransport())
     .compile();
 
   const app = module.createNestApplication({ logger: false });
