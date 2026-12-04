@@ -11,8 +11,8 @@ import type { AuthSession } from "@tabula/contracts/http/auth";
 
 import { PrismaService } from "../../prisma/prisma.service.js";
 import { createAuthToken, hashAuthToken } from "./auth-token.js";
-import { SessionService } from "./session.service.js";
 import type { SessionUser } from "./session-request.js";
+import { SessionService } from "./session.service.js";
 
 const EMAIL_LINK_TTL = 15 * 60_000;
 const EMAIL_LINK_COOLDOWN = 60_000;

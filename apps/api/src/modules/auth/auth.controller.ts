@@ -28,8 +28,8 @@ import {
 } from "@tabula/contracts/http/auth";
 
 import { AuthJsonGuard, AuthOriginGuard } from "./auth-request.guard.js";
-import { CurrentUser } from "./current-user.decorator.js";
 import { AuthService } from "./auth.service.js";
+import { CurrentUser } from "./current-user.decorator.js";
 import {
   ACCESS_COOKIE,
   REFRESH_COOKIE,
@@ -37,9 +37,9 @@ import {
   readSessionCookie,
   setSessionCookies,
 } from "./session-cookies.js";
-import { SessionService } from "./session.service.js";
-import { SessionGuard } from "./session.guard.js";
 import type { SessionUser } from "./session-request.js";
+import { SessionGuard } from "./session.guard.js";
+import { SessionService } from "./session.service.js";
 
 @Controller("auth")
 export class AuthController {
@@ -130,9 +130,6 @@ export class AuthController {
     })
     body: UpdateAuthProfile,
   ) {
-    return this.auth.updateProfile(
-      user,
-      body.username,
-    );
+    return this.auth.updateProfile(user, body.username);
   }
 }

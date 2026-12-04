@@ -4,9 +4,9 @@ import {
   type ExecutionContext,
 } from "@nestjs/common";
 
-import { SessionService } from "./session.service.js";
 import { ACCESS_COOKIE, readSessionCookie } from "./session-cookies.js";
 import type { SessionRequest } from "./session-request.js";
+import { SessionService } from "./session.service.js";
 
 @Injectable()
 export class SessionGuard implements CanActivate {

@@ -6,8 +6,8 @@ import { ThrottlerModule } from "@nestjs/throttler";
 import { PrismaModule } from "../../prisma/prisma.module.js";
 import { AuthController } from "./auth.controller.js";
 import { AuthService } from "./auth.service.js";
-import { SessionService } from "./session.service.js";
 import { SessionGuard } from "./session.guard.js";
+import { SessionService } from "./session.service.js";
 
 @Module({
   imports: [
