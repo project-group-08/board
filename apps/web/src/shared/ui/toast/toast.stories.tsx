@@ -6,13 +6,14 @@ import { Button } from "../button";
 const meta = {
   title: "UI/Toast",
   component: ToastProvider,
-  args: { children: null, position: "bottom-right" },
+  args: { children: null, position: "bottom-right", aboveToolbar: false },
   argTypes: {
     children: { control: false },
     position: {
       control: "select",
       options: ["bottom-right", "bottom-left", "top-right", "top-left"],
     },
+    aboveToolbar: { control: "boolean" },
   },
   parameters: {
     docs: {

@@ -28,15 +28,12 @@ export function Tooltip({
           side={side}
           sideOffset={8}
           collisionPadding={8}
-          className="max-w-[var(--available-width)]"
+          className="z-50 max-w-[var(--available-width)]"
         >
-          <BaseTooltip.Popup className="bg-inverse text-inverse-foreground box-border flex max-w-[min(320px,var(--available-width))] items-center gap-[var(--space-8)] rounded-[var(--radius-sm)] py-[6px] pr-[6px] pl-[var(--space-12)] [font:var(--type-caption)]">
+          <BaseTooltip.Popup className="bg-inverse text-inverse-foreground box-border flex max-w-[min(320px,var(--available-width))] items-center gap-[var(--space-8)] rounded-[var(--radius-sm)] px-[var(--space-8)] py-[6px] [font:var(--type-caption)]">
             <span className="min-w-0 [overflow-wrap:anywhere]">{label}</span>
             {shortcut && (
-              <Kbd
-                variant="inverted"
-                className="max-w-1/2 shrink-0 [overflow-wrap:anywhere]"
-              >
+              <Kbd variant="inverted" className="shrink-0 whitespace-nowrap">
                 {shortcut}
               </Kbd>
             )}

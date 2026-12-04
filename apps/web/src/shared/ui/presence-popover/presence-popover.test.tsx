@@ -199,7 +199,7 @@ describe("PresencePopover", () => {
           "overflow-y-auto",
         );
         expect(dialog.parentElement).toHaveClass(
-          "w-[280px]",
+          "w-[248px]",
           "max-w-[var(--available-width)]",
         );
         expect(within(dialog).getByText("Вы")).toHaveClass(
@@ -217,4 +217,33 @@ describe("PresencePopover", () => {
       }
     },
   );
+  it("без hint не выводит подсказку под списком", async () => {
+    render(
+      <Example open labels={{ title: labels.title, currentUser: "Вы" }} />,
+    );
+    const dialog = await screen.findByRole("dialog", { name: labels.title });
+    expect(dialog.querySelector("p")).toBeNull();
+  });
+  it("без color не выводит цветную метку участника", async () => {
+    render(
+      <Example
+        open
+        participants={participants.map(({ color: _color, ...rest }) => rest)}
+      />,
+    );
+    const dialog = await screen.findByRole("dialog", { name: labels.title });
+    expect(dialog.querySelector("[style]")).toBeNull();
+  });
+  it("отделяет текущего пользователя от остальных чертой", async () => {
+    render(<Example open />);
+    const dialog = await screen.findByRole("dialog", { name: labels.title });
+    const [self, other] = within(dialog).getAllByRole("listitem");
+    expect(self).toHaveClass("border-b");
+    expect(other).not.toHaveClass("border-b");
+  });
+  it("с showTitle={false} прячет заголовок, но оставляет его именем попапа", async () => {
+    render(<Example open showTitle={false} />);
+    const dialog = await screen.findByRole("dialog", { name: labels.title });
+    expect(within(dialog).getByText(labels.title)).toHaveClass("sr-only");
+  });
 });
