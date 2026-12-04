@@ -217,4 +217,13 @@ describe("SharePopover", () => {
     );
     expect(outside).toHaveFocus();
   });
+  it("без exportControl не рисует нижнюю карточку", async () => {
+    const user = userEvent.setup();
+    render(<Example exportControl={undefined} />);
+
+    await user.click(screen.getByRole("button", { name: "Поделиться" }));
+
+    const popup = await screen.findByRole("dialog");
+    expect(popup.children).toHaveLength(1);
+  });
 });

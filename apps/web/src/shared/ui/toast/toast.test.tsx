@@ -190,4 +190,19 @@ describe("ToastProvider", () => {
     expect(await screen.findByText("Очередь")).toBeInTheDocument();
     expect(screen.queryByText("Первое")).not.toBeInTheDocument();
   });
+  it("с aboveToolbar поднимает нижние уведомления над нижней панелью", () => {
+    const { rerender } = render(
+      <ToastProvider position="bottom-left">{null}</ToastProvider>,
+    );
+    const viewport = () => screen.getByRole("region", { name: "Уведомления" });
+    expect(viewport()).toHaveClass("bottom-[var(--space-16)]");
+
+    rerender(
+      <ToastProvider position="bottom-left" aboveToolbar>
+        {null}
+      </ToastProvider>,
+    );
+    expect(viewport()).toHaveClass("bottom-[72px]");
+    expect(viewport()).not.toHaveClass("bottom-[var(--space-16)]");
+  });
 });

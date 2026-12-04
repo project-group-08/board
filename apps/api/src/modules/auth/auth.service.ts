@@ -12,6 +12,7 @@ import type { AuthSession } from "@tabula/contracts/http/auth";
 import { PrismaService } from "../../prisma/prisma.service.js";
 import { AuthEmailQueue } from "./auth-email.queue.js";
 import { createAuthToken, hashAuthToken } from "./auth-token.js";
+import type { SessionUser } from "./session-request.js";
 import { SessionService } from "./session.service.js";
 
 const EMAIL_LINK_TTL = 15 * 60_000;
@@ -119,15 +120,14 @@ export class AuthService {
     });
   }
 
-  async getProfile(accessToken: string | undefined): Promise<AuthSession> {
-    return profile((await this.sessions.requireUser(accessToken)).username);
+  getProfile(user: SessionUser): AuthSession {
+    return profile(user.username);
   }
 
   async updateProfile(
-    accessToken: string | undefined,
+    user: SessionUser,
     username: string,
   ): Promise<AuthSession> {
-    const user = await this.sessions.requireUser(accessToken);
     const updated = await this.prisma.user.update({
       where: { id: user.id },
       data: { username, updated_at: new Date() },

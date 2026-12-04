@@ -25,6 +25,7 @@ export type ToastPosition =
 export type ToastProviderProps = {
   children: ReactNode;
   position?: ToastPosition;
+  aboveToolbar?: boolean;
 };
 
 type ToastApi = {
@@ -44,15 +45,22 @@ export function useToast(): ToastApi {
 export function ToastProvider({
   children,
   position = "bottom-right",
+  aboveToolbar = false,
 }: ToastProviderProps) {
   return (
     <BaseToast.Provider timeout={0}>
-      <ToastRuntime position={position}>{children}</ToastRuntime>
+      <ToastRuntime position={position} aboveToolbar={aboveToolbar}>
+        {children}
+      </ToastRuntime>
     </BaseToast.Provider>
   );
 }
 
-function ToastRuntime({ children, position }: Required<ToastProviderProps>) {
+function ToastRuntime({
+  children,
+  position,
+  aboveToolbar,
+}: Required<ToastProviderProps>) {
   const manager = BaseToast.useToastManager<ToastOptions>();
   const { add: baseAdd, update: baseUpdate, close: baseClose } = manager;
   const [scheduler] = useState(() => new ToastScheduler());
@@ -142,7 +150,7 @@ function ToastRuntime({ children, position }: Required<ToastProviderProps>) {
                 if (!event.currentTarget.contains(event.relatedTarget))
                   scheduler.pause("focus", false);
               }}
-              className={`fixed z-[60] flex w-[calc(100vw-32px)] max-w-[440px] gap-[var(--space-8)] outline-none ${position.startsWith("bottom") ? "bottom-[var(--space-16)] flex-col-reverse" : "top-[var(--space-16)] flex-col"} ${position.endsWith("right") ? "right-[var(--space-16)]" : "left-[var(--space-16)]"}`}
+              className={`fixed z-[60] flex w-[calc(100vw-32px)] max-w-[440px] gap-[var(--space-8)] outline-none ${position.startsWith("bottom") ? `${aboveToolbar ? "bottom-[72px]" : "bottom-[var(--space-16)]"} flex-col-reverse` : "top-[var(--space-16)] flex-col"} ${position.endsWith("right") ? "right-[var(--space-16)] items-end" : "left-[var(--space-16)] items-start"}`}
             >
               {manager.toasts.map((toast) => (
                 <ToastItem key={toast.id} toast={toast} scheduler={scheduler} />
@@ -170,11 +178,11 @@ function ToastItem({
   const icon =
     options.variant === "success" ? (
       <span className="text-background flex size-5 items-center justify-center rounded-full bg-[var(--color-success)]">
-        <Check size={14} strokeWidth={1.5} />
+        <Check size={12} strokeWidth={2} />
       </span>
     ) : options.variant === "error" ? (
       <span className="bg-destructive text-background flex size-5 items-center justify-center rounded-full">
-        <X size={14} strokeWidth={1.5} />
+        <X size={12} strokeWidth={2} />
       </span>
     ) : options.variant === "loading" ? (
       <LoaderCircle
@@ -188,12 +196,12 @@ function ToastItem({
     <BaseToast.Root
       toast={toast}
       swipeDirection={[]}
-      className="bg-background border-border text-foreground box-border flex w-full flex-wrap items-center gap-x-[var(--space-8)] gap-y-[var(--space-8)] rounded-[var(--radius-md)] border p-[var(--space-12)] shadow-[var(--shadow-floating)] transition-[opacity,translate] duration-200 ease-out outline-none data-ending-style:translate-y-[8px] data-ending-style:opacity-0 data-starting-style:translate-y-[8px] data-starting-style:opacity-0 motion-reduce:transition-none motion-reduce:data-ending-style:translate-y-0 motion-reduce:data-starting-style:translate-y-0"
+      className="bg-background border-border text-foreground box-border flex w-fit max-w-full flex-wrap items-center gap-x-[var(--space-8)] gap-y-[var(--space-8)] rounded-[var(--radius-md)] border px-[var(--space-12)] py-[var(--space-8)] shadow-[var(--shadow-floating)] transition-[opacity,translate] duration-200 ease-out outline-none data-ending-style:translate-y-[8px] data-ending-style:opacity-0 data-starting-style:translate-y-[8px] data-starting-style:opacity-0 motion-reduce:transition-none motion-reduce:data-ending-style:translate-y-0 motion-reduce:data-starting-style:translate-y-0"
     >
       <span aria-hidden="true" className="shrink-0">
         {icon}
       </span>
-      <div className="flex min-w-[min(100%,120px)] flex-1 flex-col [overflow-wrap:anywhere]">
+      <div className="flex min-w-[min(100%,120px)] flex-1 flex-col text-pretty [overflow-wrap:break-word]">
         <BaseToast.Title className="[font:var(--type-label)]" />
         {options.description && (
           <BaseToast.Description className="text-muted-foreground [font:var(--type-caption)]" />
@@ -201,7 +209,7 @@ function ToastItem({
       </div>
       {options.action && (
         <BaseToast.Action
-          className="hover:bg-muted-hover max-w-full rounded-[var(--radius-sm)] px-[var(--space-8)] py-[var(--space-4)] text-left [overflow-wrap:anywhere] outline-none [font:var(--type-label)] focus-visible:shadow-[var(--shadow-focus)]"
+          className="hover:bg-muted-hover max-w-full rounded-[var(--radius-sm)] px-[var(--space-8)] py-[var(--space-4)] text-left [overflow-wrap:break-word] outline-none [font:var(--type-label)] focus-visible:shadow-[var(--shadow-focus)]"
           onClick={() => {
             scheduler.close(toast.id);
             options.action?.onClick();
