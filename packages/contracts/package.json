@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./jobs/auth-email": "./dist/jobs/auth-email.js",
     "./http/auth": "./dist/http/auth.js"
   },
   "scripts": {
