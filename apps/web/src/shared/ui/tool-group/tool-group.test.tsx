@@ -191,4 +191,38 @@ describe("ToolGroup", () => {
     rerender(group(true));
     await waitFor(() => expect(outside).toHaveFocus());
   });
+
+  it("shows a tooltip with the label and shortcut on the main button only when asked", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <ToolGroup
+        label="Прямоугольник"
+        menuLabel="Меню: Фигуры"
+        icon="иконка"
+        onSelect={() => {}}
+      >
+        <MenuItem>Пункт</MenuItem>
+      </ToolGroup>,
+    );
+    await user.hover(screen.getByRole("button", { name: "Прямоугольник" }));
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+
+    rerender(
+      <ToolGroup
+        label="Прямоугольник"
+        menuLabel="Меню: Фигуры"
+        icon="иконка"
+        tooltip
+        shortcut="R"
+        onSelect={() => {}}
+      >
+        <MenuItem>Пункт</MenuItem>
+      </ToolGroup>,
+    );
+    await user.unhover(screen.getByRole("button", { name: "Прямоугольник" }));
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Прямоугольник" })).toHaveFocus();
+    expect(await screen.findByText("R")).toBeVisible();
+    expect(screen.getByText("R").tagName).toBe("KBD");
+  });
 });

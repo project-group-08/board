@@ -28,6 +28,7 @@ describe("Tooltip", () => {
     expect(button).toHaveFocus();
     expect(await screen.findByText("Выбрать инструмент")).toBeVisible();
     expect(screen.getByText("T").tagName).toBe("KBD");
+    expect(screen.getByText("T")).toHaveClass("whitespace-nowrap");
     await user.keyboard("{Escape}");
     await waitFor(() =>
       expect(screen.queryByText("Выбрать инструмент")).not.toBeInTheDocument(),
@@ -53,5 +54,20 @@ describe("Tooltip", () => {
     expect(await screen.findByText("Сохранить изменения")).toBeVisible();
     await user.keyboard("{Enter}");
     expect(click).toHaveBeenCalledOnce();
+  });
+  it("renders above board panels, whose layer has its own z-index", async () => {
+    const user = userEvent.setup();
+    render(
+      <TooltipProvider>
+        <Tooltip label="Отметить решённым">
+          <IconButton aria-label="Решено">+</IconButton>
+        </Tooltip>
+      </TooltipProvider>,
+    );
+
+    await user.tab();
+
+    const label = await screen.findByText("Отметить решённым");
+    expect(label.closest("[role='presentation']")).toHaveClass("z-50");
   });
 });
