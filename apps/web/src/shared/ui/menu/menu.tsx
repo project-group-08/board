@@ -136,9 +136,7 @@ export function MenuItem({
       closeOnClick
       className={twMerge(
         itemClass,
-        destructive
-          ? "text-destructive"
-          : "text-foreground [&>span:first-child[aria-hidden=true]]:text-muted-foreground",
+        destructive ? "text-destructive" : "text-foreground",
         className,
       )}
     >

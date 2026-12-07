@@ -5,7 +5,7 @@ export async function BoardPage({ params }: PageProps<"/b/[boardId]">) {
 
   return (
     <main className="h-dvh w-full">
-      <BoardClient boardId={boardId} />
+      <BoardClient key={boardId} />
     </main>
   );
 }

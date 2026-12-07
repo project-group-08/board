@@ -29,6 +29,7 @@ import {
 
 import { AuthJsonGuard, AuthOriginGuard } from "./auth-request.guard.js";
 import { AuthService } from "./auth.service.js";
+import { CurrentUser } from "./current-user.decorator.js";
 import {
   ACCESS_COOKIE,
   REFRESH_COOKIE,
@@ -36,6 +37,8 @@ import {
   readSessionCookie,
   setSessionCookies,
 } from "./session-cookies.js";
+import type { SessionUser } from "./session-request.js";
+import { SessionGuard } from "./session.guard.js";
 import { SessionService } from "./session.service.js";
 
 @Controller("auth")
@@ -108,27 +111,25 @@ export class AuthController {
   }
 
   @Get("session")
+  @UseGuards(SessionGuard)
   @Header("Cache-Control", "no-store")
   @ApiOkResponse({ standardSchema: AuthSessionSchema })
-  getProfile(@Headers("cookie") cookie: string | undefined) {
-    return this.auth.getProfile(readSessionCookie(cookie, ACCESS_COOKIE));
+  getProfile(@CurrentUser() user: SessionUser) {
+    return this.auth.getProfile(user);
   }
 
   @Patch("profile")
-  @UseGuards(AuthOriginGuard)
+  @UseGuards(AuthOriginGuard, SessionGuard)
   @Header("Cache-Control", "no-store")
   @ApiOkResponse({ standardSchema: AuthSessionSchema })
   updateProfile(
-    @Headers("cookie") cookie: string | undefined,
+    @CurrentUser() user: SessionUser,
     @Body({
       schema: UpdateAuthProfileSchema,
       pipes: [StandardSchemaValidationPipe],
     })
     body: UpdateAuthProfile,
   ) {
-    return this.auth.updateProfile(
-      readSessionCookie(cookie, ACCESS_COOKIE),
-      body.username,
-    );
+    return this.auth.updateProfile(user, body.username);
   }
 }

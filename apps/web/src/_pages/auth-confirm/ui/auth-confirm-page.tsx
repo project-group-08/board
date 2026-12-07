@@ -4,18 +4,31 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef } from "react";
 
-import { AuthDialogFrame, AuthLink, authHref } from "@/features/auth";
-import { AuthRequestError, verifyEmailLink } from "@/shared/api";
+import {
+  AuthDialogFrame,
+  AuthLink,
+  authHref,
+  consumeAuthReturnPath,
+} from "@/features/auth";
+import {
+  AuthRequestError,
+  authSessionQueryOptions,
+  verifyEmailLink,
+} from "@/shared/api";
 import { Button } from "@/shared/ui/button";
 
 export function AuthConfirmPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const token = useRef<string | null>(null);
-  const { data, error, mutate } = useMutation({
+  const { error, mutate } = useMutation({
     mutationFn: verifyEmailLink,
-    onSuccess: (profile) => {
-      queryClient.setQueryData(["auth", "session"], profile);
+    onSuccess: async (profile) => {
+      const { queryKey } = authSessionQueryOptions();
+      // Старый запрос сессии не должен перезаписать результат нового входа.
+      await queryClient.cancelQueries({ queryKey });
+      queryClient.setQueryData(queryKey, profile);
+      router.replace(consumeAuthReturnPath());
     },
   });
 
@@ -27,10 +40,6 @@ export function AuthConfirmPage() {
     window.history.replaceState(window.history.state, "", pathname + search);
     mutate({ token: token.current });
   }, [mutate]);
-
-  useEffect(() => {
-    if (data) router.replace("/w");
-  }, [data, router]);
 
   const invalidLink =
     error instanceof AuthRequestError && [400, 401].includes(error.status);

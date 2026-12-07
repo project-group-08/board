@@ -74,4 +74,17 @@ describe("ConnectionStatus", () => {
     await user.tab();
     expect(screen.getByRole("button", { name: "После" })).toHaveFocus();
   });
+  it("large высотой с панель доски: 44px при строке 20px", () => {
+    const { rerender } = render(
+      <ConnectionStatus state="offline" text="Нет соединения" />,
+    );
+    const label = () => screen.getByText("Нет соединения").parentElement!;
+    expect(label()).toHaveClass("py-[6px]");
+
+    rerender(
+      <ConnectionStatus state="offline" text="Нет соединения" size="large" />,
+    );
+    expect(label()).toHaveClass("py-[12px]", "rounded-[var(--radius-md)]");
+    expect(label()).not.toHaveClass("py-[6px]");
+  });
 });
