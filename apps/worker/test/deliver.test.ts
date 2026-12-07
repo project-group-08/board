@@ -36,6 +36,9 @@ it("повторяет отправку с той же ссылкой после
   expect(send).toHaveBeenCalledWith({
     to: email,
     subject: "Вход в Tabula",
+    html: expect.stringContaining(
+      `href="${origin.origin}/auth/confirm#token=${token}"`,
+    ),
     text: expect.stringContaining(
       origin.origin + "/auth/confirm#token=" + token,
     ),

@@ -7,6 +7,8 @@ import {
 } from "@tabula/contracts/jobs/auth-email";
 import { UnrecoverableError } from "bullmq";
 
+import { renderLoginEmail } from "./templates/login-email.js";
+
 export async function deliver(
   data: unknown,
   key: Buffer,
@@ -20,8 +22,7 @@ export async function deliver(
   try {
     await mailer.send({
       to: payload.email,
-      subject: "Вход в Tabula",
-      text: `Перейдите по ссылке для входа: ${link.href}`,
+      ...renderLoginEmail(link),
     });
   } catch (error) {
     if (error instanceof MailError && error.permanent)
