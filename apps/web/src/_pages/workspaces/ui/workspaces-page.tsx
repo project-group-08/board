@@ -3,6 +3,12 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { authSessionQueryOptions } from "@/shared/api";
+import BoardsHeader from "./boards/boards-header";
+import { Button } from "@/shared/ui/button";
+import BoardsEmptyState from "./boards/boards-empty-state";
+import BoardsGrid from "./boards/boards-grid";
+import { useState } from "react";
+import { Filters } from "../model/filter";
 
 export function WorkspacesPage() {
   const session = useQuery({
@@ -10,11 +16,27 @@ export function WorkspacesPage() {
     // Доступ проверяет Guard; страница только подписывается на общий профиль.
     enabled: false,
   });
+  const [filters, setFilters] = useState<Filters>({
+    search: "",
+    owner: "все",
+    updated: "за всё время",
+    sort: "новые",
+  });
 
   return (
-    <main className="mx-auto flex max-w-2xl flex-col items-start gap-4 p-6">
-      <h1 className="text-2xl font-medium">Рабочее пространство</h1>
-      <p className="text-muted-foreground">{session.data?.username}</p>
-    </main>
+    <div className="mx-auto flex min-h-dvh w-full max-w-[1184px] flex-col gap-6  p-8">
+      <BoardsHeader
+        actions={
+          <div className="flex items-center gap-(--space-8)">
+            <Button variant="outline">Пригласить</Button>
+            <Button variant="accent">Создать доску</Button>
+          </div>
+        }
+      />
+      <main className="flex min-h-0 flex-1 flex-col">
+        <BoardsEmptyState />
+        {/* <BoardsGrid filters={filters} setFilters={setFilters} /> */}
+      </main>
+    </div>
   );
 }
