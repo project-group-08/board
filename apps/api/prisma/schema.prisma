@@ -19,6 +19,8 @@ model User {
   sessions Session[]
 
   @@map("users")
+  created_workspaces    Workspace[]       @relation("WorkspaceCreator")
+  workspace_memberships WorkspaceMember[]
 }
 
 model EmailVerificationToken {
@@ -49,4 +51,39 @@ model Session {
   @@index([user_id])
   @@index([refresh_expires_at])
   @@map("sessions")
+}
+
+enum RoleCode {
+  owner
+  editor
+  viewer
+
+  @@map("role_code")
+}
+
+model Workspace {
+  id         String    @id @default(uuid()) @db.Uuid
+  name       String    @db.VarChar(255)
+  created_by Int
+  created_at DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at DateTime  @default(now()) @db.Timestamptz(6)
+  deleted_at DateTime? @db.Timestamptz(6)
+
+  creator User              @relation("WorkspaceCreator", fields: [created_by], references: [id])
+  members WorkspaceMember[]
+
+  @@map("workspaces")
+}
+
+model WorkspaceMember {
+  workspace_id String   @db.Uuid
+  user_id      Int
+  role         RoleCode
+  joined_at    DateTime @default(now()) @db.Timestamptz(6)
+
+  workspace Workspace @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@id([workspace_id, user_id])
+  @@map("workspace_members")
 }
