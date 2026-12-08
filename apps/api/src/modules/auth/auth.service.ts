@@ -18,8 +18,12 @@ import { SessionService } from "./session.service.js";
 const EMAIL_LINK_TTL = 15 * 60_000;
 const EMAIL_LINK_COOLDOWN = 60_000;
 
-function profile(username: string | null): AuthSession {
-  return { username, needsProfile: username === null };
+function profile(user: Pick<SessionUser, "username" | "email">): AuthSession {
+  return {
+    email: user.email,
+    username: user.username,
+    needsProfile: user.username === null,
+  };
 }
 
 @Injectable()
@@ -108,7 +112,7 @@ export class AuthService {
         where: { email },
         create: { email, email_verified_at: now },
         update: { email },
-        select: { id: true, username: true },
+        select: { id: true, username: true, email: true },
       });
       await tx.user.updateMany({
         where: { id: user.id, email_verified_at: null },
@@ -116,12 +120,12 @@ export class AuthService {
       });
 
       const credentials = await this.sessions.create(tx, user.id, now);
-      return { profile: profile(user.username), credentials };
+      return { profile: profile(user), credentials };
     });
   }
 
   getProfile(user: SessionUser): AuthSession {
-    return profile(user.username);
+    return profile(user);
   }
 
   async updateProfile(
@@ -131,8 +135,8 @@ export class AuthService {
     const updated = await this.prisma.user.update({
       where: { id: user.id },
       data: { username, updated_at: new Date() },
-      select: { username: true },
+      select: { username: true, email: true },
     });
-    return profile(updated.username);
+    return profile(updated);
   }
 }

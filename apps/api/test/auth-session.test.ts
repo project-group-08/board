@@ -20,20 +20,39 @@ function mockDatabase(username: string | null = null) {
     },
     user: {
       upsert: vi
-        .fn<() => Promise<{ id: number; username: string | null }>>()
-        .mockResolvedValue({ id: 1, username }),
+        .fn<
+          () => Promise<{
+            id: number;
+            username: string | null;
+            email: string;
+          }>
+        >()
+        .mockResolvedValue({
+          id: 1,
+          username,
+          email: "user@example.test",
+        }),
       updateMany: vi
         .fn<() => Promise<{ count: number }>>()
         .mockResolvedValue({ count: 1 }),
       update: vi
-        .fn<() => Promise<{ username: string }>>()
-        .mockResolvedValue({ username: "Никита" }),
+        .fn<() => Promise<{ username: string; email: string }>>()
+        .mockResolvedValue({
+          username: "Никита",
+          email: "user@example.test",
+        }),
     },
     session: {
       create: vi.fn<() => Promise<object>>().mockResolvedValue({}),
       findUnique: vi
-        .fn<() => Promise<{ user: { id: number; username: string | null } }>>()
-        .mockResolvedValue({ user: { id: 1, username } }),
+        .fn<
+          () => Promise<{
+            user: { id: number; username: string | null; email: string };
+          }>
+        >()
+        .mockResolvedValue({
+          user: { id: 1, username, email: "user@example.test" },
+        }),
       updateMany: vi
         .fn<() => Promise<{ count: number }>>()
         .mockResolvedValueOnce({ count: 1 })
@@ -179,7 +198,11 @@ it("погашает ссылку и выдаёт сессию только од
   expect(
     responses.map((response) => response.status).sort((a, b) => a - b),
   ).toEqual([200, 401]);
-  expect(await success?.json()).toEqual({ username: null, needsProfile: true });
+  expect(await success?.json()).toEqual({
+    username: null,
+    needsProfile: true,
+    email: "user@example.test",
+  });
   expect(database.session.create).toHaveBeenCalledTimes(1);
 
   expect(
@@ -219,6 +242,7 @@ it("для существующего профиля не запрашивает
   expect(await response.json()).toEqual({
     username: "Никита",
     needsProfile: false,
+    email: "user@example.test",
   });
 });
 
@@ -252,6 +276,7 @@ it("сохраняет имя только с действующим access", as
   expect(await accepted.json()).toEqual({
     username: "Никита",
     needsProfile: false,
+    email: "user@example.test",
   });
   expect(database.user.update).toHaveBeenCalledTimes(1);
 });

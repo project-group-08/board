@@ -84,7 +84,7 @@ export class SessionService {
         access_expires_at: { gt: new Date() },
         revoked_at: null,
       },
-      select: { user: { select: { id: true, username: true } } },
+      select: { user: { select: { id: true, username: true, email: true } } },
     });
 
     if (!session) {
