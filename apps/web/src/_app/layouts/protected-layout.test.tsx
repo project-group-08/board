@@ -32,12 +32,20 @@ vi.mock("next/navigation", async (importOriginal) => ({
   usePathname: () => window.location.pathname,
 }));
 
-const profile = { username: "Никита", needsProfile: false };
+const profile = {
+  username: "Никита",
+  needsProfile: false,
+  email: "nikita@example.com",
+};
 const requests: string[] = [];
 const server = setupServer(
   http.get("*/api/auth/session", () => HttpResponse.json(profile)),
   http.patch("*/api/auth/profile", () =>
-    HttpResponse.json({ username: "Никита", needsProfile: false }),
+    HttpResponse.json({
+      username: "Никита",
+      needsProfile: false,
+      email: "nikita@example.com",
+    }),
   ),
   http.post("*/api/auth/email-link/verify", () => HttpResponse.json(profile)),
 );
@@ -390,6 +398,7 @@ it("не показывает страницу из кэша до заверше
   client.setQueryData(authSessionQueryOptions().queryKey, {
     username: "Старый профиль",
     needsProfile: false,
+    email: "old_email@gmail.ru",
   });
 
   renderProtected(client);

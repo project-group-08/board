@@ -5,7 +5,9 @@
   "type": "module",
   "exports": {
     "./jobs/auth-email": "./dist/jobs/auth-email.js",
-    "./http/auth": "./dist/http/auth.js"
+    "./http/auth": "./dist/http/auth.js",
+    "./http/workspaces": "./dist/http/workspaces.js",
+    "./http/boards": "./dist/http/boards.js"
   },
   "scripts": {
     "build": "tsc"
