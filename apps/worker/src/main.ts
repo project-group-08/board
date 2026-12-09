@@ -7,6 +7,7 @@ import {
   AUTH_EMAIL_QUEUE,
   MailQueueKeySchema,
 } from "@tabula/contracts/jobs/auth-email";
+import { INVITATION_EMAIL_QUEUE } from "@tabula/contracts/jobs/invitation-email";
 import { Worker } from "bullmq";
 
 import { deliver } from "./deliver.js";
@@ -41,20 +42,31 @@ async function start() {
   );
   const origin = new URL(config.getOrThrow<string>("APP_URL"));
   const mailer = app.get(Mailer);
-  const worker = new Worker(
-    AUTH_EMAIL_QUEUE,
-    (job) => deliver(job.data, key, origin, mailer),
-    { connection: { url: config.getOrThrow<string>("REDIS_URL") } },
+  const workers = ([AUTH_EMAIL_QUEUE, INVITATION_EMAIL_QUEUE] as const).map(
+    (queue) => {
+      const worker = new Worker(
+        queue,
+        (job) => deliver(job.data, key, origin, mailer, queue),
+        { connection: { url: config.getOrThrow<string>("REDIS_URL") } },
+      );
+      worker.on("completed", (job, result) =>
+        Logger.log({ id: job.id, attempt: job.attemptsMade, result }),
+      );
+      worker.on("failed", (job) =>
+        Logger.warn({
+          id: job?.id,
+          attempt: job?.attemptsMade,
+          result: "failed",
+        }),
+      );
+      worker.on("error", () =>
+        Logger.error("Ошибка подключения к очереди почты"),
+      );
+      return worker;
+    },
   );
-  worker.on("completed", (job, result) =>
-    Logger.log({ id: job.id, attempt: job.attemptsMade, result }),
-  );
-  worker.on("failed", (job) =>
-    Logger.warn({ id: job?.id, attempt: job?.attemptsMade, result: "failed" }),
-  );
-  worker.on("error", () => Logger.error("Ошибка подключения к очереди почты"));
   const close = async () => {
-    await worker.close();
+    await Promise.all(workers.map((worker) => worker.close()));
     await app.close();
   };
   process.once("SIGINT", () => void close());

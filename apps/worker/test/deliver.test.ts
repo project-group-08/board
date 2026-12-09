@@ -2,6 +2,7 @@ import { createCipheriv, randomBytes } from "node:crypto";
 
 import { MailError, type Mailer } from "@nestjs/mail";
 import { AuthEmailJobSchema } from "@tabula/contracts/jobs/auth-email";
+import { INVITATION_EMAIL_QUEUE } from "@tabula/contracts/jobs/invitation-email";
 import { UnrecoverableError } from "bullmq";
 import { expect, it, vi } from "vitest";
 
@@ -11,10 +12,13 @@ const origin = new URL("https://board.example.test");
 const email = "user@example.test";
 const token = randomBytes(32).toString("base64url");
 function job(expiresAt = new Date(Date.now() + 60_000)) {
+  return encrypt({ email, token, expiresAt });
+}
+function encrypt(payload: unknown) {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, iv);
   const ciphertext = Buffer.concat([
-    cipher.update(JSON.stringify({ email, token, expiresAt })),
+    cipher.update(JSON.stringify(payload)),
     cipher.final(),
   ]);
   return {
@@ -36,6 +40,9 @@ it("повторяет отправку с той же ссылкой после
   expect(send).toHaveBeenCalledWith({
     to: email,
     subject: "Вход в Tabula",
+    html: expect.stringContaining(
+      `href="${origin.origin}/auth/confirm#token=${token}"`,
+    ),
     text: expect.stringContaining(
       origin.origin + "/auth/confirm#token=" + token,
     ),
@@ -46,6 +53,35 @@ it("пропускает просроченную ссылку", async () => {
   await expect(deliver(job(new Date(0)), key, origin, { send })).resolves.toBe(
     "expired",
   );
+  expect(send).not.toHaveBeenCalled();
+});
+it.each([
+  ["board", "на доску"],
+  ["workspace", "в пространство"],
+])("отправляет приглашение %s", async (target, destination) => {
+  const send = vi.fn<Mailer["send"]>();
+  const data = encrypt({
+    email,
+    expiresAt: new Date(Date.now() + 60000),
+    inviteToken: token,
+    name: "Команда",
+    target,
+  });
+  await expect(
+    deliver(data, key, origin, { send }, INVITATION_EMAIL_QUEUE),
+  ).resolves.toBe("sent");
+  expect(send).toHaveBeenCalledWith({
+    to: email,
+    subject: `Приглашение ${destination} Tabula`,
+    html: expect.stringContaining(`href="${origin.origin}/invite/${token}"`),
+    text: expect.stringContaining("Команда"),
+  });
+});
+it("отклоняет задание входа в очереди приглашений", async () => {
+  const send = vi.fn<Mailer["send"]>();
+  await expect(
+    deliver(job(), key, origin, { send }, INVITATION_EMAIL_QUEUE),
+  ).rejects.toThrow(UnrecoverableError);
   expect(send).not.toHaveBeenCalled();
 });
 it("отклоняет повреждённое задание до SMTP", async () => {
