@@ -1,0 +1,74 @@
+import {
+  Body,
+  Controller,
+  Inject,
+  Post,
+  Patch,
+  Get,
+  StandardSchemaValidationPipe,
+  UseGuards,
+  Param,
+  ParseUUIDPipe,
+  Delete,
+  HttpStatus,
+  HttpCode,
+} from "@nestjs/common";
+import {
+  CreateWorkspaceSchema,
+  EditWorkspaceSchema,
+  type EditWorkspace,
+  type CreateWorkspace,
+} from "@tabula/contracts/http/workspaces";
+
+import { CurrentUser } from "../auth/current-user.decorator.js";
+import { type SessionUser } from "../auth/session-request.js";
+import { SessionGuard } from "../auth/session.guard.js";
+import { WorkspacesService } from "./workspaces.service.js";
+
+@Controller("workspaces")
+@UseGuards(SessionGuard)
+export class WorkspacesController {
+  constructor(
+    @Inject(WorkspacesService)
+    private readonly workspaces: WorkspacesService,
+  ) {}
+
+  @Post()
+  createWorkspace(
+    @CurrentUser() user: SessionUser,
+    @Body({
+      schema: CreateWorkspaceSchema,
+      pipes: [StandardSchemaValidationPipe],
+    })
+    body: CreateWorkspace,
+  ) {
+    return this.workspaces.createWorkspace(body.name, user.id);
+  }
+
+  @Patch(":id")
+  editWorkspace(
+    @CurrentUser() user: SessionUser,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body({
+      schema: EditWorkspaceSchema,
+      pipes: [StandardSchemaValidationPipe],
+    })
+    body: EditWorkspace,
+  ) {
+    return this.workspaces.editWorkspace(id, body.name, user.id);
+  }
+
+  @Get()
+  getAllWorkspaces(@CurrentUser() user: SessionUser) {
+    return this.workspaces.getAllWorkspaces(user.id);
+  }
+
+  @Delete(":id")
+  @HttpCode(HttpStatus.NO_CONTENT)
+  removeWorkspace(
+    @CurrentUser() user: SessionUser,
+    @Param("id", ParseUUIDPipe) id: string,
+  ) {
+    return this.workspaces.removeWorkspace(id, user.id);
+  }
+}

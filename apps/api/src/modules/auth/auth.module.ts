@@ -12,5 +12,6 @@ import { SessionService } from "./session.service.js";
   imports: [PrismaModule, ThrottlerModule.forRoot([{ ttl: 60_000, limit: 5 }])],
   controllers: [AuthController],
   providers: [AuthService, SessionService, AuthEmailQueue, SessionGuard],
+  exports: [SessionGuard, SessionService],
 })
 export class AuthModule {}

@@ -1,0 +1,106 @@
+import {
+  Inject,
+  Injectable,
+  NotFoundException,
+  ForbiddenException,
+} from "@nestjs/common";
+
+import { PrismaService } from "../../prisma/prisma.service.js";
+
+@Injectable()
+export class WorkspacesService {
+  constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
+
+  private async throwWorkspaceAccessError(id: string): Promise<never> {
+    const workspace = await this.prisma.workspace.findFirst({
+      where: { id, deleted_at: null },
+      select: { id: true },
+    });
+
+    if (!workspace) {
+      throw new NotFoundException("Workspace не найден");
+    }
+
+    throw new ForbiddenException("Нет прав на изменение workspace");
+  }
+
+  async createWorkspace(name: string, userId: number) {
+    return this.prisma.workspace.create({
+      data: {
+        name,
+        created_by: userId,
+        members: {
+          create: {
+            user_id: userId,
+            role: "owner",
+          },
+        },
+      },
+    });
+  }
+
+  async editWorkspace(id: string, name: string, userId: number) {
+    const [workspace] = await this.prisma.workspace.updateManyAndReturn({
+      where: {
+        id,
+        deleted_at: null,
+        members: {
+          some: {
+            user_id: userId,
+            role: "owner",
+          },
+        },
+      },
+      data: {
+        name,
+        updated_at: new Date(),
+      },
+    });
+
+    if (!workspace) {
+      await this.throwWorkspaceAccessError(id);
+    }
+
+    return workspace;
+  }
+
+  async getAllWorkspaces(userId: number) {
+    return this.prisma.workspace.findMany({
+      where: {
+        deleted_at: null,
+        members: {
+          some: { user_id: userId },
+        },
+      },
+    });
+  }
+
+  async removeWorkspace(workspaceId: string, userId: number) {
+    const result = await this.prisma.workspace.deleteMany({
+      where: {
+        id: workspaceId,
+        members: {
+          some: {
+            user_id: userId,
+            role: "owner",
+          },
+        },
+      },
+    });
+
+    if (result.count > 0) {
+      return;
+    }
+
+    const workspace = await this.prisma.workspace.findUnique({
+      where: { id: workspaceId },
+      select: { id: true },
+    });
+
+    if (!workspace) {
+      throw new NotFoundException("Workspace не найден");
+    }
+
+    throw new ForbiddenException("Нет прав на удаление workspace");
+  }
+}
