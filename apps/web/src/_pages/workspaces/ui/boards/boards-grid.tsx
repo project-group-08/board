@@ -1,10 +1,12 @@
+import { MoreHorizontal } from "lucide-react";
 import { Dispatch, SetStateAction } from "react";
-import { Filters } from "../../model/filter";
-import BoardsToolbar from "./boards-toolbar";
+
 import { BoardCard } from "@/shared/ui/board-card";
 import { BoardMenu } from "@/shared/ui/board-menu";
 import { IconButton } from "@/shared/ui/icon-button";
-import { MoreHorizontal } from "lucide-react";
+
+import { Filters } from "../../model/filter";
+import BoardsToolbar from "./boards-toolbar";
 
 const boards = [
   { name: "Архитектура платёжного сервиса", updated: "12 минут назад" },

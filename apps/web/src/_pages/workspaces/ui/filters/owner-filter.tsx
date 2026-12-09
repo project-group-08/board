@@ -1,3 +1,5 @@
+import React, { useState } from "react";
+
 import { FilterButton } from "@/shared/ui/filter-button";
 import {
   Menu,
@@ -6,7 +8,7 @@ import {
   MenuRadioItem,
   MenuTrigger,
 } from "@/shared/ui/menu";
-import React, { useState } from "react";
+
 import { FilterValueProps } from "./filter-value-props";
 
 const OwnerFilter = ({ value, onValueChange }: FilterValueProps<string>) => {

@@ -1,10 +1,11 @@
-import { SearchInput } from "@/shared/ui/search-input";
-import OwnerFilter from "../filters/owner-filter";
-import UpdatedFilter from "../filters/updated-filter";
-import SortedFilter from "../filters/sort-filter";
-
 import { Dispatch, SetStateAction, useEffect, useRef } from "react";
+
+import { SearchInput } from "@/shared/ui/search-input";
+
 import { Filters } from "../../model/filter";
+import OwnerFilter from "../filters/owner-filter";
+import SortedFilter from "../filters/sort-filter";
+import UpdatedFilter from "../filters/updated-filter";
 interface BoardsToolbarProps {
   filters: Filters;
   setFilters: Dispatch<SetStateAction<Filters>>;

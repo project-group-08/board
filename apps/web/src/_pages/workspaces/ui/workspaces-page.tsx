@@ -1,14 +1,15 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 
 import { authSessionQueryOptions } from "@/shared/api";
-import BoardsHeader from "./boards/boards-header";
 import { Button } from "@/shared/ui/button";
+
+import { Filters } from "../model/filter";
 import BoardsEmptyState from "./boards/boards-empty-state";
 import BoardsGrid from "./boards/boards-grid";
-import { useState } from "react";
-import { Filters } from "../model/filter";
+import BoardsHeader from "./boards/boards-header";
 
 export function WorkspacesPage() {
   const session = useQuery({
@@ -24,7 +25,7 @@ export function WorkspacesPage() {
   });
 
   return (
-    <div className="mx-auto flex min-h-dvh w-full max-w-[1184px] flex-col gap-6  p-8">
+    <div className="mx-auto flex min-h-dvh w-full max-w-[1184px] flex-col gap-6 p-8">
       <BoardsHeader
         actions={
           <div className="flex items-center gap-(--space-8)">

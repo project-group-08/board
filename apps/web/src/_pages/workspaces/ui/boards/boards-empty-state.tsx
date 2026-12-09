@@ -1,11 +1,12 @@
+import { LayoutGrid } from "lucide-react";
+
 import { Empty } from "@/shared/ui/ai-chat-panel/ai-chat-panel.stories";
 import { Button } from "@/shared/ui/button";
 import { EmptyState } from "@/shared/ui/empty-state";
-import { LayoutGrid } from "lucide-react";
 
 const BoardsEmptyState = () => {
   return (
-    <section className="flex bg-(--color-surface) border border-border border-dashed min-w-0  min-h-0 flex-1 justify-center items-center rounded-lg">
+    <section className="border-border flex min-h-0 min-w-0 flex-1 items-center justify-center rounded-lg border border-dashed bg-(--color-surface)">
       <EmptyState
         icon={<LayoutGrid />}
         title="Досок пока нет"
