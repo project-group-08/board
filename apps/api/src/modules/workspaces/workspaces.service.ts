@@ -13,7 +13,7 @@ export class WorkspacesService {
 
   private async throwWorkspaceAccessError(id: string): Promise<never> {
     const workspace = await this.prisma.workspace.findFirst({
-      where: { id, deleted_at: null },
+      where: { id },
       select: { id: true },
     });
 
@@ -43,7 +43,6 @@ export class WorkspacesService {
     const [workspace] = await this.prisma.workspace.updateManyAndReturn({
       where: {
         id,
-        deleted_at: null,
         members: {
           some: {
             user_id: userId,
@@ -67,7 +66,6 @@ export class WorkspacesService {
   async getAllWorkspaces(userId: number) {
     return this.prisma.workspace.findMany({
       where: {
-        deleted_at: null,
         members: {
           some: { user_id: userId },
         },
@@ -102,5 +100,43 @@ export class WorkspacesService {
     }
 
     throw new ForbiddenException("Нет прав на удаление workspace");
+  }
+
+  async getWorkspaceMembers(workspaceId: string, userId: number) {
+    const workspace = await this.prisma.workspace.findFirst({
+      where: {
+        id: workspaceId,
+        members: {
+          some: { user_id: userId },
+        },
+      },
+      select: {
+        members: {
+          select: {
+            user_id: true,
+            role: true,
+            user: {
+              select: {
+                username: true,
+                email: true,
+              },
+            },
+          },
+        },
+      },
+    });
+
+    if (!workspace) {
+      throw new NotFoundException("Workspace не найден");
+    }
+
+    return {
+      members: workspace.members.map(({ user_id, role, user }) => ({
+        userId: user_id,
+        username: user.username,
+        email: user.email,
+        role,
+      })),
+    };
   }
 }

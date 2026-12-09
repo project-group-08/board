@@ -11,3 +11,18 @@ export const EditWorkspaceSchema = z.object({
 });
 
 export type EditWorkspace = z.infer<typeof EditWorkspaceSchema>;
+
+export const WorkspaceMemberSchema = z.object({
+  userId: z.number().int(),
+  username: z.string().nullable(),
+  email: z.email(),
+  role: z.enum(["owner", "editor", "viewer"]),
+});
+
+export const WorkspaceMembersResponseSchema = z.object({
+  members: z.array(WorkspaceMemberSchema),
+});
+
+export type WorkspaceMembersResponse = z.infer<
+  typeof WorkspaceMembersResponseSchema
+>;

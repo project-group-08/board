@@ -13,11 +13,13 @@ import {
   HttpStatus,
   HttpCode,
 } from "@nestjs/common";
+import { ApiOkResponse } from "@nestjs/swagger";
 import {
   CreateWorkspaceSchema,
   EditWorkspaceSchema,
   type EditWorkspace,
   type CreateWorkspace,
+  WorkspaceMembersResponseSchema,
 } from "@tabula/contracts/http/workspaces";
 
 import { CurrentUser } from "../auth/current-user.decorator.js";
@@ -70,5 +72,14 @@ export class WorkspacesController {
     @Param("id", ParseUUIDPipe) id: string,
   ) {
     return this.workspaces.removeWorkspace(id, user.id);
+  }
+
+  @Get(":workspaceId/members")
+  @ApiOkResponse({ standardSchema: WorkspaceMembersResponseSchema })
+  getWorkspaceMembers(
+    @CurrentUser() user: SessionUser,
+    @Param("workspaceId", ParseUUIDPipe) workspaceId: string,
+  ) {
+    return this.workspaces.getWorkspaceMembers(workspaceId, user.id);
   }
 }
