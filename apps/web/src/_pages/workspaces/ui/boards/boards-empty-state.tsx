@@ -1,6 +1,5 @@
 import { LayoutGrid } from "lucide-react";
 
-import { Empty } from "@/shared/ui/ai-chat-panel/ai-chat-panel.stories";
 import { Button } from "@/shared/ui/button";
 import { EmptyState } from "@/shared/ui/empty-state";
 
