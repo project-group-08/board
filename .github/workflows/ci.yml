@@ -77,12 +77,27 @@ jobs:
             -- "$VPS_HOST"
           )
 
+          ssh "${ssh_args[@]}" 'test -r /opt/board/production.env && test -w /opt/board'
           image="board:$GITHUB_SHA"
           docker save "$image" | gzip -1 | ssh "${ssh_args[@]}" \
             'bash -o pipefail -c "gzip -dc | docker load"'
 
-          ssh "${ssh_args[@]}" \
-            "cd /opt/board && IMAGE=$image docker compose up -d --pull missing --wait && printf '%s\n' 'IMAGE=$image' > .env"
+          ssh "${ssh_args[@]}" 'cd /opt/board && umask 077 && cat > compose.vps.next.yml && mv compose.vps.next.yml compose.vps.yml' \
+            < docker/compose.vps.yml
+
+          ssh "${ssh_args[@]}" "bash -s -- '$image'" <<'REMOTE'
+          set -euo pipefail
+          cd /opt/board
+          export IMAGE="$1"
+          compose=(docker compose --env-file production.env -f compose.vps.yml)
+          "${compose[@]}" up -d --wait --wait-timeout 120 redis
+          "${compose[@]}" run --rm --no-deps api \
+            node node_modules/prisma/build/index.js migrate deploy --config prisma7.config.ts
+          "${compose[@]}" up -d --pull missing --wait --wait-timeout 120
+          umask 077
+          printf '%s\n' "IMAGE=$IMAGE" > deployed.env.next
+          mv deployed.env.next deployed.env
+          REMOTE
 
   deploy-development:
     name: Deploy development
@@ -134,7 +149,7 @@ jobs:
             'bash -o pipefail -c "gzip -dc | docker load"'
 
           ssh "${ssh_args[@]}" 'cd /opt/board-dev && umask 077 && cat > compose.next.yml && mv compose.next.yml compose.yml' \
-            < docker/compose.development.yml
+            < docker/compose.vps.yml
 
           ssh "${ssh_args[@]}" "bash -s -- '$image'" <<'REMOTE'
           set -euo pipefail

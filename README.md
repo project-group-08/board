@@ -260,12 +260,20 @@ docker compose --project-directory . --profile local -f docker-compose.yml logs 
 3. В GitHub откройте **Settings → Environments** и создайте `development`. В **Deployment branches and tags** выберите **Selected branches and tags** и добавьте ветку `develop`. В окружении задайте переменные `VPS_HOST`, `VPS_USER` и секреты `VPS_SSH_KEY`, `VPS_KNOWN_HOSTS` с проверенным ключом хоста VPS.
 4. В **Settings → Secrets and variables → Actions → Variables** добавьте переменную репозитория `DEV_DEPLOY_ENABLED=true`. После следующего пуша в `develop` проверьте задачу **Deploy development** на вкладке Actions и откройте `https://dev.pg-8.ru`.
 
+## Production на VPS
+
+После успешных проверок пуш в `main` запускает production-деплой. Workflow использует `docker/compose.vps.yml`, загружает его в `/opt/board/compose.vps.yml`, запускает Redis и применяет миграции к production-базе перед обновлением API, веба и воркера.
+
+1. Создайте в системном PostgreSQL базу `board_prod` с отдельным пользователем-владельцем `board_prod`. PostgreSQL должен слушать на внутреннем IP, который Docker использует для `host.docker.internal`. В `pg_hba.conf` разрешите соединения к `board_prod` для `board_prod` из подсети production-проекта с методом `scram-sha-256`.
+2. Сохраните `docker/production.env.example` как `/opt/board/production.env` с правами `600` и заполните `DATABASE_URL`, `MAIL_QUEUE_KEY` и параметры SMTP. Проверьте `APP_URL`, `WEB_PORT` и `API_PORT` по действующему блоку системного Caddy. По умолчанию это `https://pg-8.ru`, порт `3000` для веба и `4000` для API и Socket.IO. Если уже запускали production Compose, укажите его фактическое имя в `COMPOSE_PROJECT_NAME`, чтобы использовать существующие контейнеры и том Redis.
+3. После деплоя проверьте production-домен и вход по почте. Тег успешно развёрнутого образа хранится в `/opt/board/deployed.env`.
+
 ## Очередь писем авторизации
 
-На VPS храните секреты в отдельных закрытых файлах окружения, подключённых через `env_file` соответствующих сервисов. Файл `/opt/board/.env` перезаписывается при деплое тегом образа.
+На VPS храните секреты в закрытых файлах `/opt/board/production.env` и `/opt/board-dev/.env` соответствующих стендов.
 
 API сохраняет хеш ссылки в PostgreSQL и отвечает `204` после записи задания в BullMQ. При недоступном Redis возвращается `503`; запрос можно повторить. Воркер доставляет письмо по SMTP до трёх раз с интервалами 10 и 20 секунд. Повторная доставка использует ту же ссылку до истечения её 15 минут.
 
 Для локального Compose укажите в корневом `.env` публичный `APP_URL` и `MAIL_QUEUE_KEY`. Создайте ключ один раз (32 случайных байта в Base64), храните его как секрет и задайте одно и то же значение API и воркеру. Для отдельного запуска API вне Compose внесите ключ и `REDIS_URL=redis://127.0.0.1:6379` в его локальное окружение. Запустите `docker compose --profile local up -d --build`. Для проверки остановите `worker`, запросите ссылку, запустите `worker` и откройте письмо в Mailpit на порту 8025. Первая проверка токена должна вернуть 200, повторная — 401.
 
-На VPS добавьте в production Compose сервис `worker` из того же образа, что API, с командой `node apps/worker/dist/main.js` и политикой перезапуска `unless-stopped`. Передайте ему `APP_URL`, `MAIL_FROM`, `SMTP_URL`, `SMTP_STARTTLS`, `REDIS_URL` и `MAIL_QUEUE_KEY`. API использует тот же Redis и ключ. Redis запускается во внутренней сети с постоянным томом, AOF и политикой `maxmemory-policy noeviction`. Сначала запустите Redis и воркер с новой версией образа, затем обновите API. Сохраняйте ключ до обработки ожидающих заданий.
+На VPS Compose запускает почтовый воркер из того же образа, что API. Внутри каждого стенда API и воркер используют общий Redis и ключ очереди. Сохраняйте ключ до обработки ожидающих заданий.
