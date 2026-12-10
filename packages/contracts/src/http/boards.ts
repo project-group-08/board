@@ -5,3 +5,16 @@ export const CreateBoardSchema = z.object({
 });
 
 export type CreateBoard = z.infer<typeof CreateBoardSchema>;
+
+export const TrashedBoardSchema = z.object({
+  id: z.uuid(),
+  title: z.string(),
+  updatedAt: z.iso.datetime(),
+  deletedAt: z.iso.datetime(),
+});
+
+export const WorkspaceBoardTrashSchema = z.object({
+  boards: z.array(TrashedBoardSchema),
+});
+
+export type WorkspaceBoardTrash = z.infer<typeof WorkspaceBoardTrashSchema>;
