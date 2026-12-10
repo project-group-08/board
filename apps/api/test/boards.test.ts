@@ -177,7 +177,6 @@ it("мягко удаляет доску для владельца и возвр
     },
     data: {
       deleted_at: expect.any(Date),
-      updated_at: expect.any(Date),
     },
   });
 });

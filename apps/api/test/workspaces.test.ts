@@ -142,16 +142,29 @@ it("требует сессию для маршрутов workspace", async () =
 
 it("возвращает workspace пользователя через GET", async () => {
   const database = mockDatabase();
-  const workspaces = [{ id: workspaceId, name: "Команда" }];
+  const workspaces = [
+    {
+      id: workspaceId,
+      name: "Команда",
+      _count: { members: 3 },
+    },
+  ];
   database.workspace.findMany.mockResolvedValue(workspaces);
   app = await setup(database);
 
   const response = await app.request("/workspaces", "GET");
 
   expect(response.status).toBe(200);
-  expect(await response.json()).toEqual(workspaces);
+  expect(await response.json()).toEqual({
+    workspaces: [{ id: workspaceId, name: "Команда", memberCount: 3 }],
+  });
   expect(database.workspace.findMany).toHaveBeenCalledWith({
     where: { members: { some: { user_id: 7 } } },
+    select: {
+      id: true,
+      name: true,
+      _count: { select: { members: true } },
+    },
   });
 });
 
@@ -311,15 +324,26 @@ it("сервис возвращает 403, если пользователь н�
 
 it("сервис выбирает только workspace пользователя", async () => {
   const database = mockServiceDatabase();
-  const workspaces = [{ id: workspaceId, name: "Команда" }];
+  const workspaces = [
+    {
+      id: workspaceId,
+      name: "Команда",
+      _count: { members: 2 },
+    },
+  ];
   database.workspace.findMany.mockResolvedValue(workspaces);
   serviceHarness = await setupService(database);
 
-  await expect(serviceHarness.service.getAllWorkspaces(7)).resolves.toEqual(
-    workspaces,
-  );
+  await expect(serviceHarness.service.getAllWorkspaces(7)).resolves.toEqual({
+    workspaces: [{ id: workspaceId, name: "Команда", memberCount: 2 }],
+  });
   expect(database.workspace.findMany).toHaveBeenCalledWith({
     where: { members: { some: { user_id: 7 } } },
+    select: {
+      id: true,
+      name: true,
+      _count: { select: { members: true } },
+    },
   });
 });
 

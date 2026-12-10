@@ -144,7 +144,6 @@ export class BoardsService {
       },
       data: {
         deleted_at: new Date(),
-        updated_at: new Date(),
       },
     });
 

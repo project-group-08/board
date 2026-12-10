@@ -20,6 +20,7 @@ import {
   type EditWorkspace,
   type CreateWorkspace,
   WorkspaceMembersResponseSchema,
+  GetWorkspacesResponseSchema,
 } from "@tabula/contracts/http/workspaces";
 
 import { CurrentUser } from "../auth/current-user.decorator.js";
@@ -61,6 +62,7 @@ export class WorkspacesController {
   }
 
   @Get()
+  @ApiOkResponse({ standardSchema: GetWorkspacesResponseSchema })
   getAllWorkspaces(@CurrentUser() user: SessionUser) {
     return this.workspaces.getAllWorkspaces(user.id);
   }

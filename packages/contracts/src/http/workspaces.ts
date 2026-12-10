@@ -26,3 +26,15 @@ export const WorkspaceMembersResponseSchema = z.object({
 export type WorkspaceMembersResponse = z.infer<
   typeof WorkspaceMembersResponseSchema
 >;
+
+export const WorkspaceSummarySchema = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  memberCount: z.number().int().nonnegative(),
+});
+
+export const GetWorkspacesResponseSchema = z.object({
+  workspaces: z.array(WorkspaceSummarySchema),
+});
+
+export type GetWorkspacesResponse = z.infer<typeof GetWorkspacesResponseSchema>;

@@ -64,13 +64,29 @@ export class WorkspacesService {
   }
 
   async getAllWorkspaces(userId: number) {
-    return this.prisma.workspace.findMany({
+    const workspaces = await this.prisma.workspace.findMany({
       where: {
         members: {
           some: { user_id: userId },
         },
       },
+      select: {
+        id: true,
+        name: true,
+        _count: {
+          select: {
+            members: true,
+          },
+        },
+      },
     });
+
+    return {
+      workspaces: workspaces.map(({ _count, ...workspace }) => ({
+        ...workspace,
+        memberCount: _count.members,
+      })),
+    };
   }
 
   async removeWorkspace(workspaceId: string, userId: number) {
