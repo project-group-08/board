@@ -12,6 +12,7 @@ it("отображает общий профиль и подписывается
   client.setQueryData(authSessionQueryOptions().queryKey, {
     username: "Никита",
     needsProfile: false,
+    email: "nikita@example.com",
   });
 
   render(
@@ -25,6 +26,7 @@ it("отображает общий профиль и подписывается
     client.setQueryData(authSessionQueryOptions().queryKey, {
       username: "Новое имя",
       needsProfile: false,
+      email: "new@example.com",
     });
   });
   expect(await screen.findByText("Новое имя")).toBeVisible();
