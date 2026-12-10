@@ -100,20 +100,18 @@ export class BoardsService {
       select: {
         id: true,
         name: true,
-        updated_at: true,
         deleted_at: true,
       },
     });
 
     return {
-      boards: boards.flatMap(({ id, name, updated_at, deleted_at }) =>
+      boards: boards.flatMap(({ id, name, deleted_at }) =>
         deleted_at === null
           ? []
           : [
               {
                 id,
                 title: name,
-                updatedAt: updated_at.toISOString(),
                 deletedAt: deleted_at.toISOString(),
               },
             ],
@@ -136,7 +134,7 @@ export class BoardsService {
             members: {
               some: {
                 user_id: userId,
-                role: { in: ["owner", "editor"] },
+                role: { in: ["owner"] },
               },
             },
           },

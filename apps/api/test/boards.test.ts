@@ -107,7 +107,6 @@ it("возвращает только доски из корзины участ�
       {
         id: boardId,
         title: "Архивная доска",
-        updatedAt: updatedAt.toISOString(),
         deletedAt: deletedAt.toISOString(),
       },
     ],
@@ -118,7 +117,6 @@ it("возвращает только доски из корзины участ�
     select: {
       id: true,
       name: true,
-      updated_at: true,
       deleted_at: true,
     },
   });
@@ -170,7 +168,7 @@ it("мягко удаляет доску для владельца и возвр
       workspace: {
         is: {
           members: {
-            some: { user_id: 1, role: { in: ["owner", "editor"] } },
+            some: { user_id: 1, role: { in: ["owner"] } },
           },
         },
       },

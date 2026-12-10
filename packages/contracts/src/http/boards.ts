@@ -9,7 +9,6 @@ export type CreateBoard = z.infer<typeof CreateBoardSchema>;
 export const TrashedBoardSchema = z.object({
   id: z.uuid(),
   title: z.string(),
-  updatedAt: z.iso.datetime(),
   deletedAt: z.iso.datetime(),
 });
 
