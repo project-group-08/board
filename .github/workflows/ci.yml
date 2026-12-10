@@ -140,7 +140,7 @@ jobs:
           set -euo pipefail
           cd /opt/board-dev
           export IMAGE="$1"
-          docker compose up -d --wait --wait-timeout 120 postgres redis
+          docker compose up -d --wait --wait-timeout 120 redis
           docker compose run --rm --no-deps api \
             node node_modules/prisma/build/index.js migrate deploy --config prisma7.config.ts
           docker compose up -d --pull missing --wait --wait-timeout 120

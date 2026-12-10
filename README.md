@@ -225,7 +225,7 @@ docker compose --project-directory . --profile local -f docker-compose.yml logs 
 
 ## Стенд develop на VPS
 
-Пуш в `develop` запускает проверки и, после их успеха, деплой на `https://dev.pg-8.ru`. Стенд использует Compose-проект `board-dev`, отдельные PostgreSQL и Redis с собственными томами, и публикует веб и API только на loopback. Перед обновлением сервисов workflow применяет миграции к БД стенда.
+Пуш в `develop` запускает проверки и, после их успеха, деплой на `https://dev.pg-8.ru`. Стенд использует Compose-проект `board-dev`, отдельный Redis с собственным томом и отдельную базу в системном PostgreSQL. Веб и API доступны Caddy через loopback. Перед обновлением сервисов workflow применяет миграции к БД стенда.
 
 1. На VPS создайте закрытый каталог для SSH-пользователя деплоя. В примере пользователь называется `deploy`. Проверьте под ним `docker info` и `docker compose version`. Убедитесь, что порты 4300 и 4400 свободны.
 
@@ -234,7 +234,9 @@ docker compose --project-directory . --profile local -f docker-compose.yml logs 
    sudo install -d -m 700 -o "$DEPLOY_USER" /opt/board-dev
    ```
 
-   Сохраните `docker/development.env.example` как `/opt/board-dev/.env` с правами `600` и заполните его под пользователем деплоя. Используйте отдельные пароль БД, ключ очереди и настройки SMTP стенда. Успешный деплой сохраняет тег образа в `/opt/board-dev/deployed.env`.
+   Создайте в PostgreSQL базу `board_dev` и назначьте её владельцем отдельного пользователя `board_dev`. PostgreSQL должен слушать на внутреннем IP хоста, в который Docker разрешает `host.docker.internal`. В `pg_hba.conf` разрешите доступ к этой базе пользователю `board_dev` из подсети Compose-проекта `board-dev` с методом `scram-sha-256`. Подсеть можно узнать через `docker network inspect board-dev_default` после запуска Redis. Доступ к порту PostgreSQL оставьте во внутренней сети.
+
+   Сохраните `docker/development.env.example` как `/opt/board-dev/.env` с правами `600` и заполните его под пользователем деплоя. Укажите dev-базу в `DATABASE_URL`, закодируйте спецсимволы пароля для URL и задайте отдельный ключ очереди и настройки SMTP стенда. Успешный деплой сохраняет тег образа в `/opt/board-dev/deployed.env`.
 
 2. В `/etc/caddy/Caddyfile` добавьте отдельный блок и перезагрузите системную службу после проверки конфигурации.
 
