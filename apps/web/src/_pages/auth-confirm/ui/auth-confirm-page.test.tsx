@@ -1,3 +1,4 @@
+import type { AuthSession } from "@tabula/contracts/http/auth";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
@@ -23,7 +24,11 @@ vi.mock("next/navigation", async (importOriginal) => ({
   useRouter: () => ({ replace }),
 }));
 
-const profile = { username: null, needsProfile: true };
+const profile = {
+  username: null,
+  needsProfile: true,
+  email: "new@example.com",
+} satisfies AuthSession;
 const server = setupServer(
   http.post("*/api/auth/email-link/verify", () => HttpResponse.json(profile)),
 );
