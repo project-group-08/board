@@ -1,0 +1,98 @@
+name: board-dev
+
+services:
+  web:
+    image: ${IMAGE:?Set the development image}
+    restart: unless-stopped
+    command: ["node", "/workspace/web-server.js"]
+    environment:
+      HOSTNAME: "0.0.0.0"
+      PORT: "3000"
+    ports:
+      - "127.0.0.1:4300:3000"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  api:
+    image: ${IMAGE:?Set the development image}
+    restart: unless-stopped
+    working_dir: /workspace/apps/api
+    command: ["node", "dist/main.js"]
+    environment:
+      DATABASE_URL: postgresql://board_dev:${POSTGRES_PASSWORD:?Set a hex password}@postgres:5432/board_dev
+      REDIS_URL: redis://redis:6379
+      APP_URL: https://dev.pg-8.ru
+      MAIL_QUEUE_KEY: ${MAIL_QUEUE_KEY:?Set the development mail queue key}
+      TRUSTED_PROXY: ${TRUSTED_PROXY:-}
+    ports:
+      - "127.0.0.1:4400:4000"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4000/api').then(r => { if (r.status >= 500) process.exit(1) }).catch(() => process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  worker:
+    image: ${IMAGE:?Set the development image}
+    restart: unless-stopped
+    command: ["node", "apps/worker/dist/main.js"]
+    environment:
+      REDIS_URL: redis://redis:6379
+      APP_URL: https://dev.pg-8.ru
+      MAIL_QUEUE_KEY: ${MAIL_QUEUE_KEY:?Set the development mail queue key}
+      SMTP_URL: ${SMTP_URL:?Set development SMTP}
+      SMTP_STARTTLS: ${SMTP_STARTTLS:-required}
+      MAIL_FROM: ${MAIL_FROM:-no-reply@pg-8.ru}
+
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: board_dev
+      POSTGRES_USER: board_dev
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a hex password}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "board_dev", "-d", "board_dev"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command:
+      [
+        "redis-server",
+        "--appendonly",
+        "yes",
+        "--maxmemory-policy",
+        "noeviction",
+      ]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+volumes:
+  postgres_data:
+  redis_data:

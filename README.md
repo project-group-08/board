@@ -223,6 +223,41 @@ docker compose --project-directory . --profile local -f docker-compose.yml logs 
 - [docs/adr/](docs/adr/README.md): архитектурные решения и открытые вопросы.
 - [docs/ai/README.md](docs/ai/README.md): правила для ИИ-агентов, скиллы, что доделать после каркаса.
 
+## Стенд develop на VPS
+
+Пуш в `develop` запускает проверки и, после их успеха, деплой на `https://dev.pg-8.ru`. Стенд использует Compose-проект `board-dev`, отдельные PostgreSQL и Redis с собственными томами, и публикует веб и API только на loopback. Перед обновлением сервисов workflow применяет миграции к БД стенда.
+
+1. На VPS создайте закрытый каталог для SSH-пользователя деплоя. В примере пользователь называется `deploy`. Проверьте под ним `docker info` и `docker compose version`. Убедитесь, что порты 4300 и 4400 свободны.
+
+   ```bash
+   DEPLOY_USER=deploy
+   sudo install -d -m 700 -o "$DEPLOY_USER" /opt/board-dev
+   ```
+
+   Сохраните `docker/development.env.example` как `/opt/board-dev/.env` с правами `600` и заполните его под пользователем деплоя. Используйте отдельные пароль БД, ключ очереди и настройки SMTP стенда. Успешный деплой сохраняет тег образа в `/opt/board-dev/deployed.env`.
+
+2. В `/etc/caddy/Caddyfile` добавьте отдельный блок и перезагрузите системную службу после проверки конфигурации.
+
+   ```caddyfile
+   dev.pg-8.ru {
+     @api path /api /api/* /socket.io /socket.io/*
+     handle @api {
+       reverse_proxy 127.0.0.1:4400
+     }
+     handle {
+       reverse_proxy 127.0.0.1:4300
+     }
+   }
+   ```
+
+   ```bash
+   sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+   sudo systemctl reload caddy
+   ```
+
+3. В GitHub откройте **Settings → Environments** и создайте `development`. В **Deployment branches and tags** выберите **Selected branches and tags** и добавьте ветку `develop`. В окружении задайте переменные `VPS_HOST`, `VPS_USER` и секреты `VPS_SSH_KEY`, `VPS_KNOWN_HOSTS` с проверенным ключом хоста VPS.
+4. В **Settings → Secrets and variables → Actions → Variables** добавьте переменную репозитория `DEV_DEPLOY_ENABLED=true`. После следующего пуша в `develop` проверьте задачу **Deploy development** на вкладке Actions и откройте `https://dev.pg-8.ru`.
+
 ## Очередь писем авторизации
 
 На VPS храните секреты в отдельных закрытых файлах окружения, подключённых через `env_file` соответствующих сервисов. Файл `/opt/board/.env` перезаписывается при деплое тегом образа.
