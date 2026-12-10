@@ -12,6 +12,7 @@ function Example() {
     client.setQueryData(authSessionQueryOptions().queryKey, {
       username: "Александр",
       needsProfile: false,
+      email: "alexander@example.com",
     });
     return client;
   });
