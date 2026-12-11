@@ -2,9 +2,9 @@ import type { ReactNode } from "react";
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 
-import { ToastProvider } from "@/shared/ui/toast";
-
 import "../styles/globals.css";
+
+import { ToastProvider } from "@/shared/ui/toast";
 
 import { QueryProvider } from "../providers/query-provider";
 import { ThemeProvider } from "../providers/theme-provider";

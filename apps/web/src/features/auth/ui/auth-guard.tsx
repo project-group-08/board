@@ -10,10 +10,10 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { AuthRequestError, authSessionQueryOptions } from "@/shared/api";
+import { routes } from "@/shared/routes";
 import { Button } from "@/shared/ui/button";
 
 import { saveAuthReturnPath } from "../lib/auth-return-path";
-import { authHref } from "./auth-entry";
 import { NameDialog } from "./name-dialog";
 
 const sessionOptions = authSessionQueryOptions();
@@ -57,7 +57,7 @@ function LoginRedirect({ pathname }: { pathname: string }) {
     if (started.current) return;
     started.current = true;
     saveAuthReturnPath(pathname);
-    router.replace(authHref("login"));
+    router.replace(routes.auth("login"));
   }, [pathname, router]);
 
   useEffect(() => {
@@ -74,7 +74,7 @@ function LoginRedirect({ pathname }: { pathname: string }) {
       {visible && (
         <>
           Переход задерживается.{" "}
-          <a className="text-primary underline" href={authHref("login")}>
+          <a className="text-primary underline" href={routes.auth("login")}>
             Войти
           </a>
         </>
@@ -94,6 +94,12 @@ export function AuthGuard({
   const [access, setAccess] = useState<
     "checking" | "confirmed" | "failed" | "unauthorized"
   >("checking");
+  const [checkedPathname, setCheckedPathname] = useState(pathname);
+  if (checkedPathname !== pathname) {
+    setCheckedPathname(pathname);
+    if (access !== "confirmed") setAccess("checking");
+  }
+  const refetchedPathname = useRef(pathname);
 
   // Подписываемся до запуска useQuery, чтобы отличить итог запроса от записи в кэш.
   useEffect(() => {
@@ -116,6 +122,15 @@ export function AuthGuard({
   }, [queryClient]);
   const session = useQuery(sessionOptions);
 
+  useEffect(() => {
+    if (refetchedPathname.current === pathname) return;
+    refetchedPathname.current = pathname;
+    void queryClient.refetchQueries({
+      queryKey: sessionOptions.queryKey,
+      exact: true,
+    });
+  }, [pathname, queryClient]);
+
   if (access === "failed" && !session.isFetching) {
     return (
       <main className="flex flex-col items-start gap-4 p-6">
@@ -129,7 +144,7 @@ export function AuthGuard({
 
   if (access !== "confirmed" || !session.data) {
     return (
-      <ProfileLoading>
+      <ProfileLoading key={pathname}>
         {access === "unauthorized" && <LoginRedirect pathname={pathname} />}
       </ProfileLoading>
     );

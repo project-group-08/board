@@ -5,6 +5,8 @@ import { Test } from "@nestjs/testing";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { AppModule } from "../src/app.module.js";
+import { AssetsService } from "../src/modules/files/assets.service.js";
+import { FileStorage } from "../src/modules/files/file-storage.js";
 import { WorkspacesService } from "../src/modules/workspaces/workspaces.service.js";
 import { PrismaService } from "../src/prisma/prisma.service.js";
 
@@ -77,7 +79,9 @@ async function setupService(database: ReturnType<typeof mockServiceDatabase>) {
   const serviceModule = await Test.createTestingModule({
     providers: [
       WorkspacesService,
+      AssetsService,
       { provide: PrismaService, useValue: database },
+      { provide: FileStorage, useValue: {} },
     ],
   }).compile();
 
@@ -146,6 +150,8 @@ it("возвращает workspace пользователя через GET", asy
     {
       id: workspaceId,
       name: "Команда",
+      personal_user_id: null,
+      logo_asset_id: null,
       _count: { members: 3 },
     },
   ];
@@ -156,13 +162,24 @@ it("возвращает workspace пользователя через GET", asy
 
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({
-    workspaces: [{ id: workspaceId, name: "Команда", memberCount: 3 }],
+    workspaces: [
+      {
+        id: workspaceId,
+        name: "Команда",
+        memberCount: 3,
+        personal: false,
+        logoUrl: null,
+      },
+    ],
   });
   expect(database.workspace.findMany).toHaveBeenCalledWith({
     where: { members: { some: { user_id: 7 } } },
+    orderBy: { created_at: "asc" },
     select: {
       id: true,
       name: true,
+      personal_user_id: true,
+      logo_asset_id: true,
       _count: { select: { members: true } },
     },
   });
@@ -184,6 +201,7 @@ it("переименовывает workspace через PATCH", async () => {
   expect(database.workspace.updateManyAndReturn).toHaveBeenCalledWith({
     where: {
       id: workspaceId,
+      personal_user_id: null,
       members: { some: { user_id: 7, role: "owner" } },
     },
     data: { name: "Новое имя", updated_at: expect.any(Date) },
@@ -213,6 +231,7 @@ it("удаляет workspace через DELETE с ответом 204", async () 
   expect(database.workspace.deleteMany).toHaveBeenCalledWith({
     where: {
       id: workspaceId,
+      personal_user_id: null,
       members: { some: { user_id: 7, role: "owner" } },
     },
   });
@@ -294,6 +313,7 @@ it("сервис переименовывает workspace владельцу и 
   expect(database.workspace.updateManyAndReturn).toHaveBeenCalledWith({
     where: {
       id: workspaceId,
+      personal_user_id: null,
       members: { some: { user_id: 7, role: "owner" } },
     },
     data: { name: "Новое имя", updated_at: expect.any(Date) },
@@ -303,7 +323,7 @@ it("сервис переименовывает workspace владельцу и 
 it("сервис возвращает 404 при переименовании отсутствующего workspace", async () => {
   const database = mockServiceDatabase();
   database.workspace.updateManyAndReturn.mockResolvedValue([]);
-  database.workspace.findFirst.mockResolvedValue(null);
+  database.workspace.findUnique.mockResolvedValue(null);
   serviceHarness = await setupService(database);
 
   await expect(
@@ -314,12 +334,37 @@ it("сервис возвращает 404 при переименовании о
 it("сервис возвращает 403, если пользователь не владелец workspace", async () => {
   const database = mockServiceDatabase();
   database.workspace.updateManyAndReturn.mockResolvedValue([]);
-  database.workspace.findFirst.mockResolvedValue({ id: workspaceId });
+  database.workspace.findUnique.mockResolvedValue({
+    id: workspaceId,
+    personal_user_id: null,
+  });
   serviceHarness = await setupService(database);
 
   await expect(
     serviceHarness.service.editWorkspace(workspaceId, "Новое имя", 7),
-  ).rejects.toMatchObject({ status: 403 });
+  ).rejects.toMatchObject({
+    status: 403,
+    message: "Нет прав на изменение workspace",
+  });
+});
+
+it("не переименовывает личное пространство даже владельцу", async () => {
+  const database = mockDatabase();
+  database.workspace.updateManyAndReturn.mockResolvedValue([]);
+  database.workspace.findUnique.mockResolvedValue({
+    id: workspaceId,
+    personal_user_id: 7,
+  });
+  app = await setup(database);
+
+  const response = await app.request(`/workspaces/${workspaceId}`, "PATCH", {
+    name: "Новое имя",
+  });
+
+  expect(response.status).toBe(403);
+  expect(await response.json()).toMatchObject({
+    message: "Личное пространство нельзя переименовать",
+  });
 });
 
 it("сервис выбирает только workspace пользователя", async () => {
@@ -328,6 +373,8 @@ it("сервис выбирает только workspace пользовател�
     {
       id: workspaceId,
       name: "Команда",
+      personal_user_id: null,
+      logo_asset_id: null,
       _count: { members: 2 },
     },
   ];
@@ -335,16 +382,65 @@ it("сервис выбирает только workspace пользовател�
   serviceHarness = await setupService(database);
 
   await expect(serviceHarness.service.getAllWorkspaces(7)).resolves.toEqual({
-    workspaces: [{ id: workspaceId, name: "Команда", memberCount: 2 }],
+    workspaces: [
+      {
+        id: workspaceId,
+        name: "Команда",
+        memberCount: 2,
+        personal: false,
+        logoUrl: null,
+      },
+    ],
   });
   expect(database.workspace.findMany).toHaveBeenCalledWith({
     where: { members: { some: { user_id: 7 } } },
+    orderBy: { created_at: "asc" },
     select: {
       id: true,
       name: true,
+      personal_user_id: true,
+      logo_asset_id: true,
       _count: { select: { members: true } },
     },
   });
+});
+
+it("сервис ставит личное пространство пользователя первым", async () => {
+  const database = mockServiceDatabase();
+  const personalId = "5d2a9c1e-7b3f-4e8a-9c6d-2f1e0a3b4c5d";
+  const otherPersonalId = "0b8f2f6c-3f8e-4c41-9a5e-6a3f1c2d4e5f";
+  database.workspace.findMany.mockResolvedValue([
+    {
+      id: workspaceId,
+      name: "Команда",
+      personal_user_id: null,
+      logo_asset_id: null,
+      _count: { members: 3 },
+    },
+    {
+      id: otherPersonalId,
+      name: "Личное пространство",
+      personal_user_id: 8,
+      logo_asset_id: null,
+      _count: { members: 2 },
+    },
+    {
+      id: personalId,
+      name: "Личное пространство",
+      personal_user_id: 7,
+      logo_asset_id: null,
+      _count: { members: 1 },
+    },
+  ]);
+  serviceHarness = await setupService(database);
+
+  const { workspaces } = await serviceHarness.service.getAllWorkspaces(7);
+
+  expect(workspaces.map(({ id, personal }) => [id, personal])).toEqual([
+    [personalId, true],
+    [workspaceId, false],
+    [otherPersonalId, false],
+  ]);
 });
 
 it("сервис удаляет workspace владельцу", async () => {
@@ -359,6 +455,7 @@ it("сервис удаляет workspace владельцу", async () => {
   expect(database.workspace.deleteMany).toHaveBeenCalledWith({
     where: {
       id: workspaceId,
+      personal_user_id: null,
       members: { some: { user_id: 7, role: "owner" } },
     },
   });
@@ -379,12 +476,35 @@ it("сервис возвращает 404 при удалении отсутст
 it("сервис возвращает 403, если пользователь не владелец при удалении", async () => {
   const database = mockServiceDatabase();
   database.workspace.deleteMany.mockResolvedValue({ count: 0 });
-  database.workspace.findUnique.mockResolvedValue({ id: workspaceId });
+  database.workspace.findUnique.mockResolvedValue({
+    id: workspaceId,
+    personal_user_id: null,
+  });
   serviceHarness = await setupService(database);
 
   await expect(
     serviceHarness.service.removeWorkspace(workspaceId, 7),
-  ).rejects.toMatchObject({ status: 403 });
+  ).rejects.toMatchObject({
+    status: 403,
+    message: "Нет прав на удаление workspace",
+  });
+});
+
+it("не удаляет личное пространство даже владельцу", async () => {
+  const database = mockDatabase();
+  database.workspace.deleteMany.mockResolvedValue({ count: 0 });
+  database.workspace.findUnique.mockResolvedValue({
+    id: workspaceId,
+    personal_user_id: 7,
+  });
+  app = await setup(database);
+
+  const response = await app.request(`/workspaces/${workspaceId}`, "DELETE");
+
+  expect(response.status).toBe(403);
+  expect(await response.json()).toMatchObject({
+    message: "Личное пространство нельзя удалить",
+  });
 });
 
 it("сервис форматирует список участников workspace", async () => {

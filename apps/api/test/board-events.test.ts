@@ -1,0 +1,125 @@
+import { BOARD_EVENTS_NAMESPACE } from "@tabula/contracts/ws";
+import { afterEach, expect, it, vi } from "vitest";
+
+import { BoardAccessNotifier } from "../src/modules/boards/access/board-access.notifier.js";
+import {
+  appOrigin,
+  boardId,
+  guestCookie,
+  guestId,
+  mockDatabase,
+  ownerId,
+  sessionCookie,
+  setupBoardApp,
+} from "./board-app.js";
+import {
+  closeSockets,
+  connectSocket,
+  joinBoard,
+  next,
+  openSocket,
+} from "./board-sockets.js";
+
+let app: Awaited<ReturnType<typeof setupBoardApp>> | undefined;
+
+afterEach(async () => {
+  closeSockets();
+  await app?.close();
+  app = undefined;
+  vi.unstubAllEnvs();
+});
+
+async function subscribe(cookie = sessionCookie) {
+  const socket = await connectSocket(
+    app!.origin,
+    cookie,
+    BOARD_EVENTS_NAMESPACE,
+  );
+  const result: unknown = await socket
+    .timeout(2000)
+    .emitWithAck("board:subscribe", { boardId });
+  return { socket, result };
+}
+
+it("подписывает на доску и отвечает ролью", async () => {
+  app = await setupBoardApp(mockDatabase());
+
+  const { result } = await subscribe();
+
+  expect(result).toEqual({ ok: true, role: "owner" });
+});
+
+it("не подписывает на чужую доску и не пускает с чужого Origin", async () => {
+  app = await setupBoardApp(mockDatabase());
+
+  const { result } = await subscribe(guestCookie);
+  expect(result).toEqual({ ok: false, error: "Доска не найдена" });
+
+  const stranger = openSocket(app.origin, {
+    cookie: sessionCookie,
+    origin: "https://other.example.test",
+    namespace: BOARD_EVENTS_NAMESPACE,
+  });
+  await expect(next<Error>(stranger, "connect_error")).resolves.toBeInstanceOf(
+    Error,
+  );
+});
+
+it("сообщает подписчикам о переименовании", async () => {
+  app = await setupBoardApp(mockDatabase());
+  const { socket } = await subscribe();
+
+  const changed = next<unknown>(socket, "board:meta-changed");
+  await fetch(`${app.url}/boards/${boardId}`, {
+    method: "PATCH",
+    headers: {
+      Origin: appOrigin,
+      Cookie: sessionCookie,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ title: "Ретро" }),
+  });
+
+  await expect(changed).resolves.toEqual({ boardId, title: "Ретро" });
+});
+
+it("при отзыве доступа шлёт access:changed и отключает от документа", async () => {
+  app = await setupBoardApp(mockDatabase(ownerId, "editor"));
+  const { socket: events } = await subscribe(guestCookie);
+  const { socket: document } = await joinBoard(app.origin, guestCookie);
+
+  const changed = next<unknown>(events, "access:changed");
+  const closed = next<string>(document, "apeiro:error");
+  await app.get(BoardAccessNotifier).accessChanged(boardId, guestId, null);
+
+  await expect(changed).resolves.toEqual({ boardId, role: null });
+  await expect(closed).resolves.toBe("Доступ к доске закрыт");
+});
+
+it("отключает канал событий, когда сессию отозвали", async () => {
+  vi.stubEnv("SOCKET_SESSION_CHECK_MS", "50");
+  const database = mockDatabase();
+  app = await setupBoardApp(database);
+  const { socket } = await subscribe();
+
+  const closed = next<string>(socket, "disconnect");
+  database.revokedSessions.add(BigInt(ownerId));
+
+  await expect(closed).resolves.toBe("io server disconnect");
+});
+
+it("ограничивает частоту подписок", async () => {
+  app = await setupBoardApp(mockDatabase());
+  const { socket } = await subscribe();
+
+  const results = await Promise.all(
+    Array.from({ length: 40 }, () =>
+      socket.timeout(2000).emitWithAck("board:subscribe", { boardId }),
+    ),
+  );
+
+  expect(results).toContainEqual({
+    ok: false,
+    error: "Слишком много запросов",
+  });
+});

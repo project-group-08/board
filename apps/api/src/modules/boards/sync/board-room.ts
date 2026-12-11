@@ -1,0 +1,114 @@
+import { Awareness } from "y-protocols/awareness";
+import * as Y from "yjs";
+
+import type {
+  StoredBoardDocument,
+  VersionEditor,
+} from "./board-document.store.js";
+import { boardChannel } from "./sync-socket.js";
+
+export type UnsavedUpdate = {
+  update: Uint8Array;
+  origin: unknown;
+};
+
+export class BoardRoom {
+  readonly channel: string;
+  readonly document = new Y.Doc();
+  readonly awareness: Awareness;
+
+  journalLength: number;
+  lastVersionAt: number;
+  closed = false;
+
+  readonly unsaved: UnsavedUpdate[] = [];
+
+  private readonly socketByClientId = new Map<number, string>();
+  private readonly socketIds = new Set<string>();
+  private readonly editsByUser = new Map<number, number>();
+  private queue: Promise<void> = Promise.resolve();
+
+  constructor(
+    readonly boardId: string,
+    stored: StoredBoardDocument,
+    private readonly onFailure: (error: unknown) => void,
+  ) {
+    this.channel = boardChannel(boardId);
+    if (stored.state) {
+      Y.applyUpdate(this.document, stored.state);
+    }
+    this.awareness = new Awareness(this.document);
+    this.awareness.setLocalState(null);
+    this.journalLength = stored.journalLength;
+    this.lastVersionAt = stored.lastVersionAt?.getTime() ?? 0;
+  }
+
+  get empty() {
+    return this.socketIds.size === 0;
+  }
+
+  admit(socketId: string, clientId: number) {
+    const owner = this.socketByClientId.get(clientId);
+    if (owner !== undefined && owner !== socketId) {
+      return false;
+    }
+    this.socketByClientId.set(clientId, socketId);
+    this.socketIds.add(socketId);
+    return true;
+  }
+
+  release(socketId: string, clientId: number | undefined) {
+    this.socketIds.delete(socketId);
+    if (
+      clientId === undefined ||
+      this.socketByClientId.get(clientId) !== socketId
+    ) {
+      return false;
+    }
+    this.socketByClientId.delete(clientId);
+    return true;
+  }
+
+  hasClient(clientId: number) {
+    return this.socketByClientId.has(clientId);
+  }
+
+  recordEdit(userId: number) {
+    this.editsByUser.set(userId, (this.editsByUser.get(userId) ?? 0) + 1);
+  }
+
+  get hasEditsSinceVersion() {
+    return this.editsByUser.size > 0;
+  }
+
+  versionEditors(): VersionEditor[] {
+    return [...this.editsByUser]
+      .map(([userId, edits]) => ({ userId, edits }))
+      .sort((a, b) => b.edits - a.edits);
+  }
+
+  clearEdits() {
+    this.editsByUser.clear();
+  }
+
+  enqueue(task: () => Promise<void>) {
+    this.queue = this.queue
+      .then(() => (this.closed ? undefined : task()))
+      .catch((error: unknown) => this.onFailure(error));
+  }
+
+  async settle() {
+    let queue: Promise<void>;
+    do {
+      queue = this.queue;
+      await queue;
+    } while (queue !== this.queue);
+  }
+
+  destroy() {
+    if (this.closed) return;
+    this.closed = true;
+    this.awareness.destroy();
+    this.document.destroy();
+  }
+}

@@ -1,0 +1,440 @@
+import {
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+  ServiceUnavailableException,
+} from "@nestjs/common";
+import {
+  exceedsElementLimit,
+  hasUnknownItems,
+  restoreDocument,
+} from "@tabula/board-doc";
+import {
+  BOARD_ELEMENTS_MAX,
+  canEditBoard,
+  type BoardRole,
+  type UserSummary,
+} from "@tabula/contracts/common";
+import {
+  applyAwarenessUpdate,
+  encodeAwarenessUpdate,
+  removeAwarenessStates,
+} from "y-protocols/awareness";
+import * as Y from "yjs";
+
+import { BoardEventsService } from "../events/board-events.service.js";
+import { BoardCluster } from "./board-cluster.js";
+import { BoardDocumentStore } from "./board-document.store.js";
+import { BoardRoom } from "./board-room.js";
+import {
+  BoardSyncError,
+  ElementLimitError,
+  ReadOnlyBoardError,
+} from "./sync-errors.js";
+import {
+  boardChannel,
+  type BoardServer,
+  type BoardServerSideEvents,
+  type BoardSocket,
+} from "./sync-socket.js";
+
+const COMPACT_AFTER = 200;
+const VERSION_INTERVAL_MS = 10 * 60 * 1000;
+const OPEN_ATTEMPTS = 3;
+
+type RestoreOrigin = { restoredBy: number };
+
+const REMOTE = Symbol("remote");
+
+type AwarenessChanges = {
+  added: number[];
+  updated: number[];
+  removed: number[];
+};
+
+export type BoardState = {
+  update: Uint8Array;
+  awareness: Uint8Array;
+};
+
+@Injectable()
+export class BoardRoomsService {
+  private readonly logger = new Logger(BoardRoomsService.name);
+  private readonly rooms = new Map<string, BoardRoom>();
+  private readonly loading = new Map<string, Promise<BoardRoom>>();
+  private server: BoardServer | undefined;
+
+  constructor(
+    @Inject(BoardDocumentStore) private readonly store: BoardDocumentStore,
+    @Inject(BoardEventsService) private readonly events: BoardEventsService,
+    @Inject(BoardCluster) private readonly cluster: BoardCluster,
+  ) {}
+
+  attach(server: BoardServer) {
+    this.server = server;
+    server.on("board:update", (boardId, update) => {
+      const room = this.rooms.get(boardId);
+      if (room && !room.closed) {
+        Y.applyUpdate(room.document, update, REMOTE);
+      }
+    });
+    server.on("board:awareness", (boardId, update) => {
+      const room = this.rooms.get(boardId);
+      if (room && !room.closed) {
+        applyAwarenessUpdate(room.awareness, update, REMOTE);
+      }
+    });
+  }
+
+  open(boardId: string): Promise<BoardRoom> {
+    const room = this.rooms.get(boardId);
+    if (room) {
+      return Promise.resolve(room);
+    }
+
+    let pending = this.loading.get(boardId);
+    if (!pending) {
+      pending = this.load(boardId).finally(() => this.loading.delete(boardId));
+      this.loading.set(boardId, pending);
+    }
+    return pending;
+  }
+
+  async enter(boardId: string, socketId: string, clientId: number) {
+    for (let attempt = 0; attempt < OPEN_ATTEMPTS; attempt += 1) {
+      const room = await this.open(boardId);
+      if (room.closed) {
+        continue;
+      }
+      if (!room.admit(socketId, clientId)) {
+        throw new BoardSyncError("Этот клиент документа уже подключён");
+      }
+      return room;
+    }
+    throw new BoardSyncError("Доска недоступна");
+  }
+
+  applyClientUpdate(
+    room: BoardRoom,
+    update: Uint8Array,
+    role: BoardRole,
+    origin: BoardSocket,
+  ) {
+    if (room.closed) {
+      return;
+    }
+    if (!canEditBoard(role)) {
+      if (hasUnknownItems(room.document, update)) {
+        throw new ReadOnlyBoardError();
+      }
+      return;
+    }
+
+    if (exceedsElementLimit(room.document, update, BOARD_ELEMENTS_MAX)) {
+      throw new ElementLimitError();
+    }
+
+    Y.applyUpdate(room.document, update, origin);
+  }
+
+  applyClientAwareness(
+    room: BoardRoom,
+    update: Uint8Array,
+    origin: BoardSocket,
+  ) {
+    if (!room.closed) {
+      applyAwarenessUpdate(room.awareness, update, origin);
+    }
+  }
+
+  async encodeState(room: BoardRoom): Promise<BoardState> {
+    await this.catchUpFromDatabase(room);
+    await room.settle();
+    return {
+      update: Y.encodeStateAsUpdate(room.document),
+      awareness: encodeAwarenessUpdate(room.awareness, [
+        ...room.awareness.getStates().keys(),
+      ]),
+    };
+  }
+
+  leave(room: BoardRoom, socket: BoardSocket, clientId: number | undefined) {
+    if (room.release(socket.id, clientId) && clientId !== undefined) {
+      removeAwarenessStates(room.awareness, [clientId], "server");
+    }
+    this.releaseIfEmpty(room);
+  }
+
+  async restoreVersion(
+    boardId: string,
+    versionId: string,
+    restoredBy: UserSummary,
+  ) {
+    const version = await this.store.loadVersion(boardId, versionId);
+    if (!version) {
+      throw new NotFoundException("Версия не найдена");
+    }
+
+    for (let attempt = 0; attempt < OPEN_ATTEMPTS; attempt += 1) {
+      const room = await this.open(boardId);
+      if (room.closed) {
+        continue;
+      }
+      room.enqueue(async () => {
+        if (
+          this.cluster.enabled ||
+          room.hasEditsSinceVersion ||
+          room.lastVersionAt === 0
+        ) {
+          await this.saveVersion(room);
+        }
+        const origin: RestoreOrigin = { restoredBy: restoredBy.id };
+        restoreDocument(room.document, version.snapshot, origin);
+      });
+      await room.settle();
+
+      if (room.closed) {
+        continue;
+      }
+
+      this.events.emit(boardId, "board:version-restored", {
+        boardId,
+        versionId,
+        versionCreatedAt: version.createdAt.toISOString(),
+        restoredBy,
+      });
+      this.releaseIfEmpty(room);
+      return;
+    }
+    throw new ServiceUnavailableException("Доска недоступна");
+  }
+
+  disconnectUser(boardId: string, userId: number) {
+    return this.disconnect(
+      boardId,
+      "Доступ к доске закрыт",
+      (socket) => socket.data.user.id === userId,
+    );
+  }
+
+  disconnectAll(boardId: string, reason: string) {
+    return this.disconnect(boardId, reason, () => true);
+  }
+
+  private async disconnect(
+    boardId: string,
+    reason: string,
+    match: (socket: { data: BoardSocket["data"] }) => boolean,
+  ) {
+    if (!this.server) {
+      return;
+    }
+    const sockets = await this.server.in(boardChannel(boardId)).fetchSockets();
+    for (const socket of sockets) {
+      if (match(socket)) {
+        socket.emit("apeiro:error", reason);
+        socket.disconnect(true);
+      }
+    }
+  }
+
+  private async load(boardId: string) {
+    const stored = await this.store.load(boardId);
+    const room: BoardRoom = new BoardRoom(boardId, stored, (error) =>
+      this.fail(room, error),
+    );
+
+    room.document.on("update", (update: Uint8Array, origin: unknown) => {
+      if (origin !== REMOTE) {
+        this.persistLocalUpdate(room, update, origin);
+      }
+    });
+    room.awareness.on("update", (changes: AwarenessChanges, origin: unknown) =>
+      this.broadcastAwareness(room, changes, origin),
+    );
+
+    this.rooms.set(boardId, room);
+    return room;
+  }
+
+  private persistLocalUpdate(
+    room: BoardRoom,
+    update: Uint8Array,
+    origin: unknown,
+  ) {
+    room.unsaved.push({ update, origin });
+    if (room.unsaved.length === 1) {
+      room.enqueue(() => this.flushUnsaved(room));
+    }
+  }
+
+  private async flushUnsaved(room: BoardRoom) {
+    const batch = room.unsaved.splice(0);
+    if (batch.length === 0) {
+      return;
+    }
+    const merged =
+      batch.length === 1
+        ? batch[0]!.update
+        : Y.mergeUpdates(batch.map(({ update }) => update));
+    await this.store.appendUpdate(room.boardId, merged);
+    room.journalLength += 1;
+
+    for (const { update, origin } of batch) {
+      const author = authorOf(origin);
+      if (author !== undefined) {
+        room.recordEdit(author);
+      }
+      this.toChannelExceptSender(room, origin).emit("apeiro:update", update);
+    }
+    this.forwardToInstances("board:update", room.boardId, merged);
+
+    const restored = batch.some(({ origin }) => isRestore(origin));
+    if (!restored && Date.now() - room.lastVersionAt >= VERSION_INTERVAL_MS) {
+      await this.saveVersion(room, new Date(Date.now() - VERSION_INTERVAL_MS));
+    }
+    if (room.journalLength >= COMPACT_AFTER) {
+      await this.store.compactJournal(room.boardId);
+      room.journalLength = 0;
+    }
+  }
+
+  private broadcastAwareness(
+    room: BoardRoom,
+    changes: AwarenessChanges,
+    origin: unknown,
+  ) {
+    if (origin === REMOTE) {
+      return;
+    }
+    let clients = [...changes.added, ...changes.updated, ...changes.removed];
+
+    if (origin === "timeout") {
+      clients = clients.filter((client) => room.hasClient(client));
+    }
+    if (clients.length === 0) {
+      return;
+    }
+    const update = encodeAwarenessUpdate(room.awareness, clients);
+    this.toChannelExceptSender(room, origin).emit("apeiro:awareness", update);
+    this.forwardToInstances("board:awareness", room.boardId, update);
+  }
+
+  private async saveVersion(room: BoardRoom, notAfter?: Date) {
+    await this.catchUpFromDatabase(room);
+    const saved = await this.store.saveVersion(
+      room.boardId,
+      Y.encodeStateAsUpdate(room.document),
+      room.versionEditors(),
+      notAfter,
+    );
+
+    room.clearEdits();
+    room.lastVersionAt = Date.now();
+    if (saved) {
+      this.events.emit(room.boardId, "board:version-created", {
+        boardId: room.boardId,
+      });
+    }
+  }
+
+  private async catchUpFromDatabase(room: BoardRoom) {
+    if (!this.cluster.enabled || room.closed) {
+      return;
+    }
+    const stored = await this.store.load(room.boardId);
+    if (stored.state && !room.closed) {
+      Y.applyUpdate(room.document, stored.state, REMOTE);
+    }
+  }
+
+  private releaseIfEmpty(room: BoardRoom) {
+    if (!room.empty) {
+      return;
+    }
+    room.enqueue(async () => {
+      if (
+        room.hasEditsSinceVersion &&
+        (await this.isEmptyOnAllInstances(room))
+      ) {
+        await this.saveVersion(room);
+      }
+      await this.store.compactJournal(room.boardId);
+      room.journalLength = 0;
+      if (room.empty) {
+        this.close(room);
+      }
+    });
+  }
+
+  private async isEmptyOnAllInstances(room: BoardRoom) {
+    if (!this.cluster.enabled || !this.server) {
+      return true;
+    }
+    try {
+      const sockets = await this.server.in(room.channel).fetchSockets();
+      return sockets.length === 0;
+    } catch {
+      return false;
+    }
+  }
+
+  private toChannelExceptSender(room: BoardRoom, origin: unknown) {
+    if (!this.server) {
+      throw new Error("BoardRoomsService не подключён к серверу Socket.IO");
+    }
+    const sender = isSocket(origin)
+      ? this.server.sockets.sockets.get(origin.id)
+      : undefined;
+    return sender ? sender.to(room.channel) : this.server.to(room.channel);
+  }
+
+  private forwardToInstances(
+    event: keyof BoardServerSideEvents,
+    boardId: string,
+    update: Uint8Array,
+  ) {
+    if (this.cluster.enabled && this.server) {
+      this.server.serverSideEmit(event, boardId, update);
+    }
+  }
+
+  private fail(room: BoardRoom, error: unknown) {
+    this.logger.error(
+      `Не удалось сохранить доску ${room.boardId}`,
+      error instanceof Error ? error.stack : String(error),
+    );
+    this.server?.to(room.channel).emit("apeiro:error", "Доска недоступна");
+    this.close(room);
+  }
+
+  private close(room: BoardRoom) {
+    if (this.rooms.get(room.boardId) === room) {
+      this.rooms.delete(room.boardId);
+    }
+    room.destroy();
+  }
+}
+
+function isRestore(origin: unknown): origin is RestoreOrigin {
+  return (
+    typeof origin === "object" && origin !== null && "restoredBy" in origin
+  );
+}
+
+function isSocket(origin: unknown): origin is BoardSocket {
+  return (
+    typeof origin === "object" &&
+    origin !== null &&
+    "id" in origin &&
+    "data" in origin
+  );
+}
+
+function authorOf(origin: unknown) {
+  if (isRestore(origin)) {
+    return origin.restoredBy;
+  }
+  return isSocket(origin) ? origin.data.user.id : undefined;
+}

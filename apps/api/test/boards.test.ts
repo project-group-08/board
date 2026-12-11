@@ -40,7 +40,7 @@ function mockDatabase() {
           () => Promise<
             {
               id: string;
-              name: string;
+              title: string;
               updated_at: Date;
               deleted_at: Date | null;
             }[]
@@ -89,7 +89,7 @@ it("возвращает только доски из корзины участ�
   database.board.findMany.mockResolvedValue([
     {
       id: boardId,
-      name: "Архивная доска",
+      title: "Архивная доска",
       updated_at: updatedAt,
       deleted_at: deletedAt,
     },
@@ -116,7 +116,7 @@ it("возвращает только доски из корзины участ�
     orderBy: { deleted_at: "desc" },
     select: {
       id: true,
-      name: true,
+      title: true,
       deleted_at: true,
     },
   });
