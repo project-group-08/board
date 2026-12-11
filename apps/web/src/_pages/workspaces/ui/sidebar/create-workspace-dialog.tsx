@@ -7,18 +7,20 @@ import { useMutation } from "@tanstack/react-query";
 import { useId, useRef, type FormEvent } from "react";
 import { useForm } from "react-hook-form";
 
-import { AuthRequestError, createWorkspace } from "@/shared/api";
+import { AuthRequestError, type createWorkspace } from "@/shared/api";
 import { Button } from "@/shared/ui/button";
 import { Dialog, DialogContent } from "@/shared/ui/dialog";
 import { Field } from "@/shared/ui/field";
 import { Input } from "@/shared/ui/input";
 
 export function CreateWorkspaceDialog({
+  create,
   onClose,
   onCreated,
 }: {
+  create: typeof createWorkspace;
   onClose: () => void;
-  onCreated: (id: string) => void;
+  onCreated: (workspace: Awaited<ReturnType<typeof createWorkspace>>) => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const submitting = useRef(false);
@@ -32,9 +34,9 @@ export function CreateWorkspaceDialog({
     defaultValues: { name: "" },
   });
   const save = useMutation({
-    mutationFn: createWorkspace,
+    mutationFn: create,
     networkMode: "always",
-    onSuccess: ({ id }) => onCreated(id),
+    onSuccess: onCreated,
   });
   const { ref, ...nameField } = register("name");
   const pending = isSubmitting || save.isPending;

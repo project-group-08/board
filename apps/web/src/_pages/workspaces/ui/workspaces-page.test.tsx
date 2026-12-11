@@ -17,6 +17,7 @@ import {
 import { authSessionQueryOptions } from "@/shared/api";
 
 import { WorkspacesPage } from "./workspaces-page";
+import story from "./workspaces-page.stories";
 
 const profile = {
   username: "Никита",
@@ -119,6 +120,74 @@ it("создаёт первое пространство по введённом
     await screen.findByRole("button", { name: "Команда дизайна 1 участник" }),
   ).toBeVisible();
   expect(create).toHaveBeenCalledExactlyOnceWith({ name: "Команда дизайна" });
+});
+
+it("выбирает сохранённое пространство, даже если список не перечитался", async () => {
+  let created = false;
+  server.use(
+    http.get("*/api/workspaces", () =>
+      created
+        ? new HttpResponse(null, { status: 500 })
+        : HttpResponse.json({ workspaces: [] }),
+    ),
+    http.post("*/api/workspaces", () => {
+      created = true;
+      return HttpResponse.json(
+        { id: design.id, name: "Название с сервера" },
+        { status: 201 },
+      );
+    }),
+  );
+  renderPage();
+  const user = userEvent.setup();
+  await user.click(
+    await screen.findByRole("button", { name: "Создать пространство" }),
+  );
+  const dialog = within(
+    screen.getByRole("dialog", { name: "Новое пространство" }),
+  );
+  await user.type(
+    dialog.getByRole("textbox", { name: "Название" }),
+    design.name,
+  );
+  await user.click(dialog.getByRole("button", { name: "Создать" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Не удалось загрузить пространства",
+  );
+  expect(
+    screen.getByRole("button", { name: "Название с сервера 1 участник" }),
+  ).toBeVisible();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
+it("в Storybook создаёт пространство без запроса к API", async () => {
+  const fetch = vi.spyOn(globalThis, "fetch");
+  const Example = story.component;
+  render(<Example />);
+
+  const user = userEvent.setup();
+  await user.click(
+    await screen.findByRole("button", {
+      name: "Проектная группа 8 участников",
+    }),
+  );
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Создать пространство" }),
+  );
+  const dialog = within(
+    screen.getByRole("dialog", { name: "Новое пространство" }),
+  );
+  await user.type(
+    dialog.getByRole("textbox", { name: "Название" }),
+    design.name,
+  );
+  await user.click(dialog.getByRole("button", { name: "Создать" }));
+
+  expect(
+    await screen.findByRole("button", { name: "Команда дизайна 1 участник" }),
+  ).toBeVisible();
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 it("предлагает заново загрузить пространства после ошибки API", async () => {

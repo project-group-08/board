@@ -4,7 +4,11 @@ import type { AuthSession } from "@tabula/contracts/http/auth";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { authSessionQueryOptions, workspacesQueryOptions } from "@/shared/api";
+import {
+  authSessionQueryOptions,
+  createWorkspace,
+  workspacesQueryOptions,
+} from "@/shared/api";
 import { Button } from "@/shared/ui/button";
 
 import BoardsEmptyState from "./boards/boards-empty-state";
@@ -26,9 +30,16 @@ function initial(name: string) {
   return Array.from(name.trimStart())[0]?.toLocaleUpperCase("ru") ?? "";
 }
 
-function WorkspacesScreen({ profile }: { profile: AuthSession }) {
+export function WorkspacesScreen({
+  profile,
+  options,
+  create,
+}: {
+  profile: AuthSession;
+  options: ReturnType<typeof workspacesQueryOptions>;
+  create: typeof createWorkspace;
+}) {
   const queryClient = useQueryClient();
-  const options = workspacesQueryOptions(profile.email);
   const list = useQuery(options);
   const [selectedId, setSelectedId] = useState<string>();
   const [createOpen, setCreateOpen] = useState(false);
@@ -88,11 +99,21 @@ function WorkspacesScreen({ profile }: { profile: AuthSession }) {
       </div>
       {createOpen && (
         <CreateWorkspaceDialog
+          create={create}
           onClose={() => setCreateOpen(false)}
-          onCreated={(id) => {
-            setSelectedId(id);
+          onCreated={(created) => {
+            queryClient.setQueryData(options.queryKey, (workspaces = []) => {
+              if (workspaces.some(({ id }) => id === created.id))
+                return workspaces;
+              // При создании API добавляет одного участника: владельца.
+              return [...workspaces, { ...created, memberCount: 1 }];
+            });
+            setSelectedId(created.id);
             setCreateOpen(false);
-            void queryClient.invalidateQueries({ queryKey: options.queryKey });
+            void queryClient.invalidateQueries({
+              queryKey: options.queryKey,
+              exact: true,
+            });
           }}
         />
       )}
@@ -103,6 +124,11 @@ function WorkspacesScreen({ profile }: { profile: AuthSession }) {
 export function WorkspacesPage() {
   const session = useQuery({ ...authSessionQueryOptions(), enabled: false });
   return session.data ? (
-    <WorkspacesScreen key={session.data.email} profile={session.data} />
+    <WorkspacesScreen
+      key={session.data.email}
+      profile={session.data}
+      options={workspacesQueryOptions(session.data.email)}
+      create={createWorkspace}
+    />
   ) : null;
 }

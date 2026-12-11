@@ -99,6 +99,46 @@ function unauthorizedResponse() {
   return new HttpResponse(null, { status: 401 });
 }
 
+it.each(["загрузке", "создании"])(
+  "возвращает ко входу после итогового 401 при %s пространства",
+  async (action) => {
+    let expired = false;
+    const expireSession = () => {
+      expired = true;
+      return unauthorizedResponse();
+    };
+    server.use(
+      http.get("*/api/auth/session", () =>
+        expired ? unauthorizedResponse() : HttpResponse.json(profile),
+      ),
+      http.post("*/api/auth/refresh", unauthorizedResponse),
+      http.get("*/api/workspaces", () =>
+        action === "загрузке"
+          ? expireSession()
+          : HttpResponse.json({ workspaces: [] }),
+      ),
+      http.post("*/api/workspaces", expireSession),
+    );
+    renderProtected();
+    if (action === "создании") {
+      const user = userEvent.setup();
+      await user.click(
+        await screen.findByRole("button", { name: "Создать пространство" }),
+      );
+      await user.type(
+        screen.getByRole("textbox", { name: "Название" }),
+        "Команда дизайна",
+      );
+      await user.click(screen.getByRole("button", { name: "Создать" }));
+    }
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/?auth=login"));
+    expect(
+      screen.queryByRole("complementary", { name: "Рабочее пространство" }),
+    ).not.toBeInTheDocument();
+  },
+);
+
 function holdSession(
   respond: () => Response = () => HttpResponse.json(profile),
 ) {
