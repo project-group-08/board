@@ -1,25 +1,55 @@
 import type { Meta, StoryObj } from "@storybook/react";
+import type { CreateWorkspace } from "@tabula/contracts/http/workspaces";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { authSessionQueryOptions } from "@/shared/api";
+import { workspacesQueryOptions } from "@/shared/api";
 
-import { WorkspacesPage } from "./workspaces-page";
+import { WorkspacesScreen } from "./workspaces-page";
+
+const profile = {
+  username: "Александр",
+  needsProfile: false,
+  email: "alexander@example.com",
+};
 
 function Example() {
-  const [queryClient] = useState(() => {
+  const [preview] = useState(() => {
+    let workspaces = [
+      {
+        id: "8aee5cc0-dedf-4ced-8f91-79c2fd3bbf34",
+        name: "Проектная группа",
+        memberCount: 8,
+      },
+      {
+        id: "97c64a2d-c26a-4f4a-9bcb-68f822dd1a45",
+        name: "Личное пространство",
+        memberCount: 1,
+      },
+    ];
     const client = new QueryClient();
-    client.setQueryData(authSessionQueryOptions().queryKey, {
-      username: "Александр",
-      needsProfile: false,
-      email: "alexander@example.com",
-    });
-    return client;
+    const options = {
+      ...workspacesQueryOptions(profile.email),
+      queryFn: () => Promise.resolve(workspaces),
+    };
+    client.setQueryData(options.queryKey, workspaces);
+
+    function create({ name }: CreateWorkspace) {
+      const workspace = { id: crypto.randomUUID(), name, memberCount: 1 };
+      workspaces = [...workspaces, workspace];
+      return Promise.resolve(workspace);
+    }
+
+    return { client, options, create };
   });
 
   return (
-    <QueryClientProvider client={queryClient}>
-      <WorkspacesPage />
+    <QueryClientProvider client={preview.client}>
+      <WorkspacesScreen
+        profile={profile}
+        options={preview.options}
+        create={preview.create}
+      />
     </QueryClientProvider>
   );
 }

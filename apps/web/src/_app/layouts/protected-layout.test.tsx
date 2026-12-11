@@ -45,6 +45,7 @@ const incompleteProfile = {
 } satisfies AuthSession;
 const requests: string[] = [];
 const server = setupServer(
+  http.get("*/api/workspaces", () => HttpResponse.json({ workspaces: [] })),
   http.get("*/api/auth/session", () => HttpResponse.json(profile)),
   http.patch("*/api/auth/profile", () =>
     HttpResponse.json({
@@ -59,7 +60,8 @@ const server = setupServer(
 beforeAll(() => {
   server.listen({ onUnhandledFrame: "error" });
   server.events.on("request:start", ({ request }) => {
-    requests.push(new URL(request.url).pathname);
+    const path = new URL(request.url).pathname;
+    if (path.startsWith("/api/auth/")) requests.push(path);
   });
 });
 afterAll(() => server.close());
@@ -96,6 +98,46 @@ function renderProtected(client = new QueryClient()) {
 function unauthorizedResponse() {
   return new HttpResponse(null, { status: 401 });
 }
+
+it.each(["загрузке", "создании"])(
+  "возвращает ко входу после итогового 401 при %s пространства",
+  async (action) => {
+    let expired = false;
+    const expireSession = () => {
+      expired = true;
+      return unauthorizedResponse();
+    };
+    server.use(
+      http.get("*/api/auth/session", () =>
+        expired ? unauthorizedResponse() : HttpResponse.json(profile),
+      ),
+      http.post("*/api/auth/refresh", unauthorizedResponse),
+      http.get("*/api/workspaces", () =>
+        action === "загрузке"
+          ? expireSession()
+          : HttpResponse.json({ workspaces: [] }),
+      ),
+      http.post("*/api/workspaces", expireSession),
+    );
+    renderProtected();
+    if (action === "создании") {
+      const user = userEvent.setup();
+      await user.click(
+        await screen.findByRole("button", { name: "Создать пространство" }),
+      );
+      await user.type(
+        screen.getByRole("textbox", { name: "Название" }),
+        "Команда дизайна",
+      );
+      await user.click(screen.getByRole("button", { name: "Создать" }));
+    }
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/?auth=login"));
+    expect(
+      screen.queryByRole("complementary", { name: "Рабочее пространство" }),
+    ).not.toBeInTheDocument();
+  },
+);
 
 function holdSession(
   respond: () => Response = () => HttpResponse.json(profile),
