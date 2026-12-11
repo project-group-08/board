@@ -1,3 +1,4 @@
+import type { AuthSession } from "@tabula/contracts/http/auth";
 import {
   notifyManager,
   QueryClient,
@@ -36,7 +37,12 @@ const profile = {
   username: "Никита",
   needsProfile: false,
   email: "nikita@example.com",
-};
+} satisfies AuthSession;
+const incompleteProfile = {
+  ...profile,
+  username: null,
+  needsProfile: true,
+} satisfies AuthSession;
 const requests: string[] = [];
 const server = setupServer(
   http.get("*/api/auth/session", () => HttpResponse.json(profile)),
@@ -130,7 +136,6 @@ function StatefulPage() {
 }
 
 it("сохраняет введённое имя при фоновой проверке сессии", async () => {
-  const incompleteProfile = { username: null, needsProfile: true };
   server.use(
     http.get("*/api/auth/session", () => HttpResponse.json(incompleteProfile)),
   );
@@ -185,7 +190,7 @@ it("сохраняет состояние открытой страницы пр
 
 it("закрывает открытую страницу после итогового 401 фоновой проверки", async () => {
   const { client } = renderProtected();
-  expect(await screen.findByText("Никита")).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "Доски" })).toBeVisible();
   let release = () => {};
   const ready = new Promise<void>((resolve) => {
     release = resolve;
@@ -202,10 +207,12 @@ it("закрывает открытую страницу после итогов
   );
   act(returnToVisibleTab);
   await waitFor(() => expect(client.isFetching()).toBe(1));
-  expect(screen.getByText("Никита")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Доски" })).toBeVisible();
   await act(async () => release());
   await waitFor(() => expect(replace).toHaveBeenCalledWith("/?auth=login"));
-  expect(screen.queryByText("Никита")).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("heading", { name: "Доски" }),
+  ).not.toBeInTheDocument();
   expect(screen.getByRole("status")).toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "Войти" })).not.toBeInTheDocument();
   expect(requests).toEqual([
@@ -307,7 +314,7 @@ it("показывает загрузку без содержимого защи
   expect(screen.queryByRole("heading")).not.toBeInTheDocument();
 
   release();
-  expect(await screen.findByText("Никита")).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "Доски" })).toBeVisible();
 });
 
 it("показывает доступный индикатор только после задержки", () => {
@@ -345,24 +352,22 @@ it("не показывает индикатор, если проверка за
 
   release();
   await settleSessionWithFakeTimers(client);
-  expect(screen.getByText("Никита")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Доски" })).toBeVisible();
   await act(() => vi.advanceTimersByTime(250));
   expect(screen.queryByRole("status")).not.toBeInTheDocument();
 });
 
-it("показывает страницу с профилем без второй проверки сессии", async () => {
+it("показывает защищённую страницу после одной проверки сессии", async () => {
   renderProtected();
 
-  expect(await screen.findByText("Никита")).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "Доски" })).toBeVisible();
   expect(requests).toEqual(["/api/auth/session"]);
   expect(replace).not.toHaveBeenCalled();
 });
 
 it("оставляет ввод имени открытым после Escape до сохранения", async () => {
   server.use(
-    http.get("*/api/auth/session", () =>
-      HttpResponse.json({ username: null, needsProfile: true }),
-    ),
+    http.get("*/api/auth/session", () => HttpResponse.json(incompleteProfile)),
   );
   const user = userEvent.setup();
 
@@ -370,7 +375,7 @@ it("оставляет ввод имени открытым после Escape д
 
   const name = await screen.findByRole("textbox", { name: "Имя" });
   expect(
-    screen.queryByRole("heading", { name: "Рабочее пространство" }),
+    screen.queryByRole("heading", { name: "Доски" }),
   ).not.toBeInTheDocument();
   await waitFor(() => expect(name).toHaveFocus());
   await user.type(name, "Никита");
@@ -382,10 +387,7 @@ it("оставляет ввод имени открытым после Escape д
 
   await user.click(screen.getByRole("button", { name: "Продолжить" }));
 
-  expect(
-    await screen.findByRole("heading", { name: "Рабочее пространство" }),
-  ).toBeVisible();
-  expect(screen.getByText("Никита")).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "Доски" })).toBeVisible();
   expect(client.getQueryData(authSessionQueryOptions().queryKey)).toEqual(
     profile,
   );
@@ -403,10 +405,12 @@ it("не показывает страницу из кэша до заверше
 
   renderProtected(client);
 
-  expect(screen.queryByText("Старый профиль")).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("heading", { name: "Доски" }),
+  ).not.toBeInTheDocument();
   expect(screen.getByRole("status")).toBeInTheDocument();
   release();
-  expect(await screen.findByText("Никита")).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "Доски" })).toBeVisible();
 });
 
 it("возвращает ко входу, если сессия закончилась при сохранении имени", async () => {
@@ -415,7 +419,7 @@ it("возвращает ко входу, если сессия закончил
     http.get("*/api/auth/session", () =>
       sessionExpired
         ? new HttpResponse(null, { status: 401 })
-        : HttpResponse.json({ username: null, needsProfile: true }),
+        : HttpResponse.json(incompleteProfile),
     ),
     http.patch("*/api/auth/profile", () => {
       sessionExpired = true;
@@ -437,7 +441,9 @@ it("возвращает ко входу, если сессия закончил
   await user.click(screen.getByRole("button", { name: "Продолжить" }));
   await waitFor(() => expect(replace).toHaveBeenCalledWith("/?auth=login"));
   expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
-  expect(screen.queryByText("Никита")).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("heading", { name: "Доски" }),
+  ).not.toBeInTheDocument();
   expect(
     JSON.parse(window.localStorage.getItem("tabula:auth-return-path") ?? "{}"),
   ).toMatchObject({ pathname: "/w" });
@@ -468,7 +474,9 @@ it("переходит ко входу только после итоговог�
     "/api/auth/session",
     "/api/auth/refresh",
   ]);
-  expect(screen.queryByText("Никита")).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("heading", { name: "Доски" }),
+  ).not.toBeInTheDocument();
   expect(window.localStorage.getItem("tabula:auth-return-path")).not.toMatch(
     /private|secret/,
   );
@@ -524,7 +532,9 @@ it.each(["до", "после"])(
 
     const link = screen.getByRole("link", { name: "Войти" });
     expect(link).toBeVisible();
-    expect(screen.queryByText("Никита")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Доски" }),
+    ).not.toBeInTheDocument();
     expect(replace).toHaveBeenCalledTimes(1);
     vi.useRealTimers();
     const user = userEvent.setup();
@@ -554,7 +564,7 @@ it("завершает попытку перехода, если сервер п
   server.use(http.get("*/api/auth/session", () => HttpResponse.json(profile)));
   await act(async () => returnToVisibleTab());
   await settleSessionWithFakeTimers(client);
-  expect(screen.getByText("Никита")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Доски" })).toBeVisible();
   expect(screen.queryByRole("link", { name: "Войти" })).not.toBeInTheDocument();
   expect(replace).toHaveBeenCalledTimes(1);
 
@@ -563,7 +573,9 @@ it("завершает попытку перехода, если сервер п
   await settleSessionWithFakeTimers(client);
   expect(replace).toHaveBeenCalledTimes(2);
   expect(screen.queryByRole("link", { name: "Войти" })).not.toBeInTheDocument();
-  expect(screen.queryByText("Никита")).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("heading", { name: "Доски" }),
+  ).not.toBeInTheDocument();
 });
 
 it("начинает ожидание заново на новом pathname и очищает таймер при уходе", async () => {
@@ -628,7 +640,7 @@ it("продолжает после существующего refresh, если
   );
   renderProtected();
 
-  expect(await screen.findByText("Никита")).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "Доски" })).toBeVisible();
   expect(requests).toEqual([
     "/api/auth/session",
     "/api/auth/session",
@@ -685,7 +697,9 @@ it.each(["network", "server", "refresh-network", "refresh-server"])(
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Не удалось загрузить профиль.",
     );
-    expect(screen.queryByText("Никита")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Доски" }),
+    ).not.toBeInTheDocument();
     expect(replace).not.toHaveBeenCalled();
     expect(window.localStorage.length).toBe(0);
 
@@ -694,9 +708,11 @@ it.each(["network", "server", "refresh-network", "refresh-server"])(
       screen.getByRole("button", { name: "Попробовать снова" }),
     );
     expect(screen.getByRole("status")).toBeInTheDocument();
-    expect(screen.queryByText("Никита")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Доски" }),
+    ).not.toBeInTheDocument();
     release();
-    expect(await screen.findByText("Никита")).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Доски" })).toBeVisible();
     expect(replace).not.toHaveBeenCalled();
   },
 );
@@ -705,7 +721,7 @@ it.each([500, 401])(
   "скрывает уже открытую страницу после ошибки %i повторной проверки",
   async (status) => {
     const { client } = renderProtected();
-    expect(await screen.findByText("Никита")).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Доски" })).toBeVisible();
     server.use(
       http.get("*/api/auth/session", () => new HttpResponse(null, { status })),
       http.post(
@@ -721,7 +737,9 @@ it.each([500, 401])(
     expect(
       await screen.findByRole(status === 401 ? "status" : "alert"),
     ).toBeInTheDocument();
-    expect(screen.queryByText("Никита")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Доски" }),
+    ).not.toBeInTheDocument();
     expect(replace.mock.calls).toEqual(
       status === 401 ? [["/?auth=login"]] : [],
     );
@@ -730,9 +748,7 @@ it.each([500, 401])(
 
 it("ошибка сохранения имени не закрывает форму и допускает повтор", async () => {
   server.use(
-    http.get("*/api/auth/session", () =>
-      HttpResponse.json({ username: null, needsProfile: true }),
-    ),
+    http.get("*/api/auth/session", () => HttpResponse.json(incompleteProfile)),
     http.patch(
       "*/api/auth/profile",
       () => new HttpResponse(null, { status: 500 }),
@@ -755,7 +771,7 @@ it("ошибка сохранения имени не закрывает фор�
     http.patch("*/api/auth/profile", () => HttpResponse.json(profile)),
   );
   await user.click(screen.getByRole("button", { name: "Продолжить" }));
-  expect(await screen.findByText("Никита")).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "Доски" })).toBeVisible();
 });
 
 it("возвращает после входа в новой вкладке с отдельным QueryClient", async () => {
@@ -796,7 +812,7 @@ it("возвращает после входа в новой вкладке с �
   window.history.replaceState(null, "", "/w");
   server.use(http.get("*/api/auth/session", () => HttpResponse.json(profile)));
   renderProtected(otherTabClient);
-  expect(await screen.findByText("Никита")).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "Доски" })).toBeVisible();
 });
 
 it("переходит ко входу даже при недоступном localStorage", async () => {
