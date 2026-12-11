@@ -13,7 +13,7 @@ export type PresenceParticipant = {
   avatarFallback: string;
   avatarSrc?: string;
   isCurrentUser: boolean;
-  color: string;
+  color?: string;
   selectable: boolean;
 };
 
@@ -23,10 +23,11 @@ export type PresencePopoverProps = {
   onOpenChange: (open: boolean) => void;
   participants: PresenceParticipant[];
   onParticipantSelect: (id: string) => void;
+  showTitle?: boolean;
   labels: {
     title: string;
     currentUser: string;
-    hint: string;
+    hint?: string;
   };
 };
 
@@ -36,6 +37,7 @@ export function PresencePopover({
   onOpenChange,
   participants,
   onParticipantSelect,
+  showTitle = true,
   labels,
 }: PresencePopoverProps) {
   return (
@@ -51,15 +53,24 @@ export function PresencePopover({
           align="end"
           sideOffset={8}
           collisionPadding={8}
-          className="z-50 w-[280px] max-w-[var(--available-width)] outline-none"
+          className="z-50 w-[248px] max-w-[var(--available-width)] outline-none"
         >
           <Popover.Popup className="border-border bg-background text-foreground box-border flex max-h-[var(--available-height)] min-w-0 flex-col overflow-y-auto rounded-[var(--radius-md)] border p-[4px] shadow-[var(--shadow-floating)] outline-none focus-visible:shadow-[var(--shadow-focus)] focus-visible:outline-2 focus-visible:outline-transparent">
-            <Popover.Title className="text-muted-foreground px-[8px] pt-[8px] pb-[12px] [overflow-wrap:anywhere] [font:var(--type-caption)]">
+            <Popover.Title
+              className={
+                showTitle
+                  ? "text-muted-foreground px-[8px] pt-[8px] pb-[12px] [overflow-wrap:anywhere] [font:var(--type-caption)]"
+                  : "sr-only"
+              }
+            >
               {labels.title}
             </Popover.Title>
             <ul className="flex min-w-0 list-none flex-col gap-[2px] p-0">
-              {participants.map((participant) => (
-                <li key={participant.id} className="min-w-0">
+              {participants.map((participant, index) => (
+                <li
+                  key={participant.id}
+                  className={`min-w-0 ${participant.isCurrentUser && index < participants.length - 1 ? "border-border mb-[4px] border-b pb-[4px]" : ""}`}
+                >
                   <button
                     type="button"
                     disabled={!participant.selectable}
@@ -86,18 +97,22 @@ export function PresencePopover({
                         {participant.role}
                       </span>
                     </span>
-                    <span
-                      aria-hidden="true"
-                      className="size-[8px] shrink-0 rounded-full"
-                      style={{ backgroundColor: participant.color }}
-                    />
+                    {participant.color && (
+                      <span
+                        aria-hidden="true"
+                        className="size-[8px] shrink-0 rounded-full"
+                        style={{ backgroundColor: participant.color }}
+                      />
+                    )}
                   </button>
                 </li>
               ))}
             </ul>
-            <p className="text-muted-foreground px-[8px] pt-[12px] pb-[8px] [overflow-wrap:anywhere] [font:var(--type-caption)]">
-              {labels.hint}
-            </p>
+            {labels.hint && (
+              <p className="text-muted-foreground px-[8px] pt-[12px] pb-[8px] [overflow-wrap:anywhere] [font:var(--type-caption)]">
+                {labels.hint}
+              </p>
+            )}
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>

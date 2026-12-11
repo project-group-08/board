@@ -1,0 +1,29 @@
+# Git и локальные настройки
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+.cache
+.pnpm-store
+
+# Установленные зависимости
+node_modules
+**/node_modules
+
+# Кэши и результаты сборки
+.turbo
+**/.turbo
+.next
+**/.next
+dist
+**/dist
+build
+**/build
+coverage
+**/coverage
+
+# Логи
+*.log

@@ -63,25 +63,17 @@ export function SiteHeader({
         if (restoreFocus) buttonRef.current?.focus();
       }
     }
-    function onClick(event: MouseEvent) {
-      if (event.target instanceof Element) {
-        const link = event.target.closest("a[href]");
-        if (link && panelRef.current?.contains(link)) setOpen(false);
-      }
-    }
 
     update();
     window.addEventListener("resize", update);
     window.addEventListener("scroll", update, true);
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
-    document.addEventListener("click", onClick, true);
     return () => {
       window.removeEventListener("resize", update);
       window.removeEventListener("scroll", update, true);
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
-      document.removeEventListener("click", onClick, true);
     };
   }, [open]);
 
@@ -96,7 +88,10 @@ export function SiteHeader({
           aria-hidden="true"
           className="bg-border hidden h-[20px] w-px shrink-0 lg:block"
         />
-        <nav aria-label={navigationLabel} className="hidden lg:block">
+        <nav
+          aria-label={navigationLabel}
+          className="[&_a]:interaction-transition hidden lg:block"
+        >
           {navigation}
         </nav>
       </div>
@@ -127,10 +122,25 @@ export function SiteHeader({
         <div
           ref={panelRef}
           id={panelId}
+          role="presentation"
+          onClick={(event) => {
+            if (
+              event.target instanceof Element &&
+              event.target.closest("a[href]")
+            ) {
+              if (event.defaultPrevented) buttonRef.current?.focus();
+              setOpen(false);
+            }
+          }}
           style={{ maxHeight: availableHeight }}
           className="border-border bg-background text-foreground absolute top-[calc(100%+var(--space-8))] -right-px -left-px z-10 overflow-y-auto rounded-[var(--radius-lg)] border p-[var(--space-16)] shadow-[var(--shadow-floating)] lg:hidden"
         >
-          <nav aria-label={navigationLabel}>{mobileNavigation}</nav>
+          <nav
+            aria-label={navigationLabel}
+            className="[&_a]:interaction-transition"
+          >
+            {mobileNavigation}
+          </nav>
           <div className="mt-[var(--space-16)]">{mobileActions}</div>
           <div className="border-border mt-[var(--space-16)] flex justify-end border-t pt-[var(--space-16)]">
             {mobileThemeAction}

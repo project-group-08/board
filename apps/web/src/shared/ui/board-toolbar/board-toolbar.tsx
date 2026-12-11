@@ -20,7 +20,7 @@ export const BoardToolbar = React.forwardRef<
       ref={ref}
       className={twMerge(
         clsx(
-          "border-border bg-background text-foreground m-0 box-border inline-block max-w-full min-w-0 rounded-[var(--radius-md)] border p-[3px] shadow-[var(--shadow-floating)]",
+          "border-border bg-background text-foreground m-0 box-border inline-block max-w-full min-w-0 rounded-[var(--radius-md)] border p-[3px]",
           className,
         ),
       )}

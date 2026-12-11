@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 
 import { Menu, MenuContent, MenuTrigger } from "../menu";
 import { ToolButton } from "../tool-button";
+import { Tooltip } from "../tooltip";
 
 export type ToolGroupProps = {
   label: string;
@@ -15,6 +16,8 @@ export type ToolGroupProps = {
   selected?: boolean;
   disabled?: boolean;
   menuWidth?: number;
+  tooltip?: boolean;
+  shortcut?: string;
   onSelect: () => void;
 };
 
@@ -26,27 +29,38 @@ export function ToolGroup({
   selected = false,
   disabled = false,
   menuWidth,
+  tooltip = false,
+  shortcut,
   onSelect,
 }: ToolGroupProps) {
   const [open, setOpen] = useState(false);
 
-  // Повторное включение не должно открывать прежнее меню.
   if (disabled && open) {
     setOpen(false);
   }
 
+  const button = (
+    <ToolButton
+      aria-label={label}
+      selected={selected}
+      disabled={disabled}
+      onClick={onSelect}
+      className={`${open && !disabled && !selected ? "bg-muted" : ""} disabled:opacity-40`}
+    >
+      {icon}
+    </ToolButton>
+  );
+
   return (
     <Menu open={open && !disabled} onOpenChange={setOpen}>
       <div className="inline-flex items-center">
-        <ToolButton
-          aria-label={label}
-          selected={selected}
-          disabled={disabled}
-          onClick={onSelect}
-          className={`${open && !disabled && !selected ? "bg-muted" : ""} disabled:opacity-40`}
-        >
-          {icon}
-        </ToolButton>
+        {tooltip ? (
+          <Tooltip label={label} shortcut={shortcut}>
+            {button}
+          </Tooltip>
+        ) : (
+          button
+        )}
         <MenuTrigger
           disabled={disabled}
           aria-label={menuLabel}

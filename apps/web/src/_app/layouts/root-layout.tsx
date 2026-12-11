@@ -4,16 +4,19 @@ import "@fontsource-variable/geist-mono";
 
 import { ToastProvider } from "@/shared/ui/toast";
 
-import { ThemeProvider } from "../providers/theme-provider";
-
 import "../styles/globals.css";
+
+import { QueryProvider } from "../providers/query-provider";
+import { ThemeProvider } from "../providers/theme-provider";
 
 export function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="ru" suppressHydrationWarning>
       <body className="bg-background text-foreground antialiased">
         <ThemeProvider>
-          <ToastProvider>{children}</ToastProvider>
+          <QueryProvider>
+            <ToastProvider>{children}</ToastProvider>
+          </QueryProvider>
         </ThemeProvider>
       </body>
     </html>

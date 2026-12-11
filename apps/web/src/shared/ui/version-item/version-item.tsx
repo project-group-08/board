@@ -4,7 +4,7 @@ import { Badge } from "../badge";
 
 export type VersionItemProps = {
   title: string;
-  author: string;
+  author?: string;
   selected: boolean;
   currentLabel?: string;
   lineTop?: boolean;
@@ -54,9 +54,11 @@ export function VersionItem({
           </span>
           {currentLabel && <Badge>{currentLabel}</Badge>}
         </span>
-        <span className="text-muted-foreground line-clamp-2 min-w-0 [overflow-wrap:anywhere] [font:var(--type-caption)]">
-          {author}
-        </span>
+        {author && (
+          <span className="text-muted-foreground line-clamp-2 min-w-0 [overflow-wrap:anywhere] [font:var(--type-caption)]">
+            {author}
+          </span>
+        )}
       </span>
     </button>
   );

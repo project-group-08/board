@@ -146,4 +146,16 @@ describe("VersionItem", () => {
     expect(first).toHaveAttribute("aria-pressed", "false");
     expect(second).toHaveAttribute("aria-pressed", "true");
   });
+  it("без author выводит только заголовок", () => {
+    render(
+      <VersionItem
+        title="8 ноября, 14:20"
+        selected={false}
+        onSelect={() => {}}
+      />,
+    );
+
+    const button = screen.getByRole("button", { name: "8 ноября, 14:20" });
+    expect(button).toHaveTextContent(/^8 ноября, 14:20$/);
+  });
 });
