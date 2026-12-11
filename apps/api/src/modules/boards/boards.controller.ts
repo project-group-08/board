@@ -1,7 +1,10 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
+  HttpCode,
+  HttpStatus,
   Inject,
   Param,
   ParseUUIDPipe,
@@ -9,9 +12,11 @@ import {
   StandardSchemaValidationPipe,
   UseGuards,
 } from "@nestjs/common";
+import { ApiOkResponse } from "@nestjs/swagger";
 import {
   CreateBoardSchema,
   type CreateBoard,
+  WorkspaceBoardTrashSchema,
 } from "@tabula/contracts/http/boards";
 
 import { CurrentUser } from "../auth/current-user.decorator.js";
@@ -43,5 +48,24 @@ export class BoardsController {
     @Param("workspaceId", ParseUUIDPipe) workspaceId: string,
   ) {
     return this.service.getWorkspaceBoards(workspaceId, user.id);
+  }
+
+  @Get("trash")
+  @ApiOkResponse({ standardSchema: WorkspaceBoardTrashSchema })
+  getWorkspaceBoardTrash(
+    @CurrentUser() user: SessionUser,
+    @Param("workspaceId", ParseUUIDPipe) workspaceId: string,
+  ) {
+    return this.service.getWorkspaceBoardTrash(workspaceId, user.id);
+  }
+
+  @Delete(":boardId")
+  @HttpCode(HttpStatus.NO_CONTENT)
+  deleteBoard(
+    @CurrentUser() user: SessionUser,
+    @Param("workspaceId", ParseUUIDPipe) workspaceId: string,
+    @Param("boardId", ParseUUIDPipe) boardId: string,
+  ) {
+    return this.service.deleteBoard(workspaceId, boardId, user.id);
   }
 }
