@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { ComponentProps } from "react";
 import { action } from "storybook/actions";
 
-import { WorkspaceSidebar } from "..";
+import { WorkspaceSidebar } from "./workspace-sidebar";
 
 const team = {
   id: "team",

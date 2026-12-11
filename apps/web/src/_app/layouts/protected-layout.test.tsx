@@ -45,6 +45,7 @@ const incompleteProfile = {
 } satisfies AuthSession;
 const requests: string[] = [];
 const server = setupServer(
+  http.get("*/api/workspaces", () => HttpResponse.json({ workspaces: [] })),
   http.get("*/api/auth/session", () => HttpResponse.json(profile)),
   http.patch("*/api/auth/profile", () =>
     HttpResponse.json({
@@ -59,7 +60,8 @@ const server = setupServer(
 beforeAll(() => {
   server.listen({ onUnhandledFrame: "error" });
   server.events.on("request:start", ({ request }) => {
-    requests.push(new URL(request.url).pathname);
+    const path = new URL(request.url).pathname;
+    if (path.startsWith("/api/auth/")) requests.push(path);
   });
 });
 afterAll(() => server.close());

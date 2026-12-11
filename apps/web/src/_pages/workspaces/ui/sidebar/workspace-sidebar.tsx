@@ -1,6 +1,9 @@
 import { LayoutGrid, Settings, Trash2, Users } from "lucide-react";
+import type { ReactNode } from "react";
+import { twMerge } from "tailwind-merge";
 
 import { Avatar } from "@/shared/ui/avatar";
+import { Button } from "@/shared/ui/button";
 import { NavItem } from "@/shared/ui/nav-item";
 import { WorkspaceMenu } from "@/shared/ui/workspace-menu";
 import type { WorkspaceMenuEntry } from "@/shared/ui/workspace-menu";
@@ -26,12 +29,14 @@ const sections = [
 type WorkspaceSection = (typeof sections)[number]["items"][number]["id"];
 
 type WorkspaceSidebarProps = {
-  workspace: WorkspaceMenuEntry;
+  workspace: WorkspaceMenuEntry | undefined;
   workspaces: readonly WorkspaceMenuEntry[];
   onSelectWorkspace: (id: string) => void;
   onCreateWorkspace: () => void;
-  links: Record<WorkspaceSection, string>;
+  links: Partial<Record<WorkspaceSection, string>>;
   currentSection: WorkspaceSection;
+  status?: ReactNode;
+  className?: string;
   profile: {
     name: string;
     email: string;
@@ -47,28 +52,44 @@ export function WorkspaceSidebar({
   onCreateWorkspace,
   links,
   currentSection,
+  status,
+  className,
   profile,
 }: WorkspaceSidebarProps) {
   return (
     <aside
       aria-label="Рабочее пространство"
-      className="flex min-h-dvh w-64 max-w-full shrink-0 flex-col gap-[var(--space-16)] border-r border-(--color-sidebar-divider) bg-(--color-surface) p-[var(--space-16)]"
+      className={twMerge(
+        "flex min-h-dvh w-64 max-w-full shrink-0 flex-col gap-[var(--space-16)] border-r border-(--color-sidebar-divider) bg-(--color-surface) p-[var(--space-16)]",
+        className,
+      )}
     >
-      <WorkspaceMenu
-        trigger={
-          <WorkspaceSwitcher
-            className="w-full"
-            name={workspace.name}
-            meta={workspace.meta}
-            markFallback={workspace.markFallback}
-            markSrc={workspace.markSrc}
-          />
-        }
-        items={workspaces}
-        selectedId={workspace.id}
-        onSelect={onSelectWorkspace}
-        onCreate={onCreateWorkspace}
-      />
+      {workspace && (
+        <WorkspaceMenu
+          trigger={
+            <WorkspaceSwitcher
+              className="w-full"
+              name={workspace.name}
+              meta={workspace.meta}
+              markFallback={workspace.markFallback}
+              markSrc={workspace.markSrc}
+            />
+          }
+          items={workspaces}
+          selectedId={workspace.id}
+          onSelect={onSelectWorkspace}
+          onCreate={onCreateWorkspace}
+        />
+      )}
+      {status}
+      {!workspace && !status && (
+        <div className="flex flex-col gap-2">
+          <p className="text-muted-foreground text-sm">Пространств пока нет</p>
+          <Button variant="outline" onClick={onCreateWorkspace}>
+            Создать пространство
+          </Button>
+        </div>
+      )}
 
       <nav
         aria-label="Разделы рабочего пространства"
@@ -79,16 +100,36 @@ export function WorkspaceSidebar({
             <p className="text-muted-foreground px-[var(--space-8)] py-[var(--space-4)] [font:var(--type-caption)]">
               {label}
             </p>
-            {items.map(({ id, label, icon: Icon }) => (
-              <NavItem
-                key={id}
-                href={links[id]}
-                current={id === currentSection}
-                icon={<Icon size={16} strokeWidth={1.5} absoluteStrokeWidth />}
-              >
-                {label}
-              </NavItem>
-            ))}
+            {items.map(({ id, label, icon: Icon }) => {
+              const href = links[id];
+              const icon = (
+                <Icon
+                  size={16}
+                  strokeWidth={1.5}
+                  absoluteStrokeWidth
+                  aria-hidden="true"
+                />
+              );
+              return href ? (
+                <NavItem
+                  key={id}
+                  href={href}
+                  current={id === currentSection}
+                  icon={icon}
+                >
+                  {label}
+                </NavItem>
+              ) : (
+                <span
+                  key={id}
+                  aria-disabled="true"
+                  className="text-muted-foreground flex min-h-8 items-center gap-[var(--space-8)] px-[var(--space-8)] py-[6px] opacity-60 [font:var(--type-label)]"
+                >
+                  {icon}
+                  {label}
+                </span>
+              );
+            })}
           </div>
         ))}
       </nav>
