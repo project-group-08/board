@@ -1,0 +1,454 @@
+import { BOARD_ELEMENTS_MAX } from "@tabula/contracts/common";
+import { presenceColor } from "@tabula/contracts/ws";
+import { io } from "socket.io-client";
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  Awareness,
+  applyAwarenessUpdate,
+  encodeAwarenessUpdate,
+} from "y-protocols/awareness";
+import * as Y from "yjs";
+
+import {
+  InMemoryBoardDocumentStore,
+  appOrigin,
+  boardId,
+  guestCookie,
+  mockDatabase,
+  ownerId,
+  sessionCookie,
+  setupBoardApp,
+} from "./board-app.js";
+import {
+  closeSockets,
+  connectSocket,
+  joinBoard,
+  next,
+  openSocket,
+  silence,
+  sync,
+} from "./board-sockets.js";
+
+let app: Awaited<ReturnType<typeof setupBoardApp>> | undefined;
+
+afterEach(async () => {
+  closeSockets();
+  await app?.close();
+  app = undefined;
+  vi.unstubAllEnvs();
+});
+
+async function start(
+  store = new InMemoryBoardDocumentStore(),
+  guestRole: "viewer" | null = null,
+) {
+  app = await setupBoardApp(mockDatabase(ownerId, guestRole), store);
+  return { app, store };
+}
+
+function server() {
+  if (!app) {
+    throw new Error("Сначала start()");
+  }
+  return app.origin;
+}
+
+function open(cookie?: string, origin = appOrigin) {
+  return openSocket(server(), { cookie, origin });
+}
+
+function connect(cookie = sessionCookie) {
+  return connectSocket(server(), cookie);
+}
+
+function join(cookie = sessionCookie) {
+  return joinBoard(server(), cookie);
+}
+
+it("не пускает без сессии и с чужого Origin", async () => {
+  await start();
+
+  for (const socket of [
+    open(),
+    open(sessionCookie, "https://other.example.test"),
+  ]) {
+    await expect(next<Error>(socket, "connect_error")).resolves.toBeInstanceOf(
+      Error,
+    );
+  }
+});
+
+it("сохраняет правку до рассылки и доставляет её второму участнику", async () => {
+  const { store } = await start();
+  const first = await join();
+  const second = await join();
+
+  const delivered = new Promise<number>((resolve) => {
+    second.socket.once("apeiro:update", () => resolve(store.journal.length));
+  });
+  first.document.getMap("elements").set("sticky", "Идея");
+
+  await expect(delivered).resolves.toBe(1);
+  await vi.waitFor(() => {
+    expect(second.document.getMap("elements").get("sticky")).toBe("Идея");
+  });
+});
+
+it("отдаёт при входе сохранённое состояние доски", async () => {
+  const store = new InMemoryBoardDocumentStore();
+  const saved = new Y.Doc();
+  saved.getMap("elements").set("sticky", "Из базы");
+  store.snapshot = Y.encodeStateAsUpdate(saved);
+  await start(store);
+
+  const { document } = await join();
+
+  expect(document.getMap("elements").get("sticky")).toBe("Из базы");
+});
+
+it("не пишет в журнал повтор состояния, которое у сервера уже есть", async () => {
+  const { store } = await start();
+  const first = await join();
+  first.document.getMap("elements").set("sticky", "Идея");
+  await vi.waitFor(() => expect(store.journal).toHaveLength(1));
+
+  first.socket.emit("apeiro:update", Y.encodeStateAsUpdate(first.document));
+  await join();
+
+  expect(store.journal).toHaveLength(1);
+});
+
+it("не применяет правки наблюдателя и отключает его при расхождении", async () => {
+  const { store } = await start(undefined, "viewer");
+  const owner = await join();
+  const viewer = await join(guestCookie);
+
+  // Повтор того, что у сервера уже есть, клиент Apeiro шлёт после каждого входа.
+  viewer.socket.emit("apeiro:update", Y.encodeStateAsUpdate(viewer.document));
+  await expect(silence(viewer.socket, "apeiro:error")).resolves.toBe(true);
+
+  const rejected = next<string>(viewer.socket, "apeiro:error");
+  viewer.document.getMap("elements").set("sticky", "Нельзя");
+
+  await expect(rejected).resolves.toBe("Наблюдатель не может менять доску");
+  await expect(silence(owner.socket, "apeiro:update")).resolves.toBe(true);
+  expect(store.journal).toEqual([]);
+});
+
+it("не синхронизирует наблюдателя, у которого есть свои правки", async () => {
+  await start(undefined, "viewer");
+  const socket = await connect(guestCookie);
+  const document = new Y.Doc();
+  document.getMap("elements").set("sticky", "Офлайн");
+
+  await expect(sync(socket, document)).resolves.toEqual({
+    ok: false,
+    error: "Наблюдатель не может менять доску",
+  });
+});
+
+it("отказывает во входе на чужую доску и на неверный запрос", async () => {
+  await start();
+  const socket = await connect(guestCookie);
+
+  await expect(sync(socket, new Y.Doc())).resolves.toEqual({
+    ok: false,
+    error: "Доска не найдена",
+  });
+  await expect(
+    socket.timeout(2000).emitWithAck("apeiro:sync", { roomId: boardId }),
+  ).resolves.toEqual({ ok: false, error: "Неверный запрос синхронизации" });
+});
+
+it("не пускает тот же клиент документа со второго сокета", async () => {
+  await start();
+  const document = new Y.Doc();
+  await sync(await connect(), document);
+
+  await expect(sync(await connect(), document)).resolves.toEqual({
+    ok: false,
+    error: "Этот клиент документа уже подключён",
+  });
+});
+
+it("обрабатывает входы с одного сокета по очереди и не держит лишних клиентов", async () => {
+  const { store } = await start();
+  const socket = await connect();
+  const first = new Y.Doc();
+  const second = new Y.Doc();
+
+  const replies = await Promise.all([
+    sync(socket, first),
+    sync(socket, second),
+  ]);
+
+  expect(replies[0]).toMatchObject({ ok: true });
+  expect(replies[1]).toEqual({
+    ok: false,
+    error: "Для каждой доски и документа нужен отдельный сокет",
+  });
+  socket.disconnect();
+  // Комнату выгрузили, значит, сокет не оставил за собой ни одного участника.
+  await vi.waitFor(() => expect(store.compactions).toBe(1));
+  await expect(sync(await connect(), second)).resolves.toMatchObject({
+    ok: true,
+  });
+});
+
+it("не раскрывает клиенту текст внутренней ошибки", async () => {
+  const { store } = await start();
+  vi.spyOn(store, "load").mockRejectedValue(
+    new Error("connect ECONNREFUSED 10.0.0.5:5432"),
+  );
+
+  await expect(sync(await connect(), new Y.Doc())).resolves.toEqual({
+    ok: false,
+    error: "Ошибка синхронизации",
+  });
+});
+
+it("применяет правки по порядку и проверяет доступ одним запросом на пачку", async () => {
+  const database = mockDatabase();
+  app = await setupBoardApp(database, new InMemoryBoardDocumentStore());
+  const writer = await join();
+  const reader = await join();
+  // Проверка доступа медленная: правки за это время копятся в пачку.
+  const findBoard = database.board.findFirst.getMockImplementation()!;
+  database.board.findFirst.mockImplementation(async (query) => {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    return findBoard(query);
+  });
+  database.board.findFirst.mockClear();
+
+  const list = writer.document.getArray<number>("order");
+  for (let index = 0; index < 20; index += 1) {
+    list.push([index]);
+  }
+
+  await vi.waitFor(() =>
+    expect(reader.document.getArray<number>("order").length).toBe(20),
+  );
+  expect(reader.document.getArray<number>("order").toArray()).toEqual(
+    list.toArray(),
+  );
+  expect(database.board.findFirst.mock.calls.length).toBeLessThan(5);
+});
+
+it("пишет правки, пришедшие во время записи в журнал, одной строкой", async () => {
+  class SlowJournalStore extends InMemoryBoardDocumentStore {
+    override async appendUpdate(boardId: string, update: Uint8Array) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      await super.appendUpdate(boardId, update);
+    }
+  }
+  const { store } = await start(new SlowJournalStore());
+  const writer = await join();
+  const reader = await join();
+
+  const list = writer.document.getArray<number>("order");
+  for (let index = 0; index < 20; index += 1) {
+    list.push([index]);
+  }
+
+  await vi.waitFor(() =>
+    expect(reader.document.getArray<number>("order").length).toBe(20),
+  );
+  expect(store.journal.length).toBeLessThan(20);
+  const saved = new Y.Doc();
+  for (const update of store.journal) {
+    Y.applyUpdate(saved, update);
+  }
+  expect(saved.getArray<number>("order").toArray()).toEqual(list.toArray());
+});
+
+it("пересылает присутствие с именем из сессии и не даёт писать его за другого", async () => {
+  await start();
+  const first = await join();
+  const second = await join();
+  const own = new Awareness(first.document);
+  // Клиент пытается назваться чужим именем и цветом.
+  own.setLocalState({
+    "apeiro:board": {
+      user: { name: "Катя", color: "#000000" },
+      cursor: { x: 1, y: 2 },
+    },
+    other: { user: { name: "Не трогаем" } },
+  });
+
+  const received = next<Uint8Array>(second.socket, "apeiro:awareness");
+  first.socket.emit(
+    "apeiro:awareness",
+    encodeAwarenessUpdate(own, [first.document.clientID]),
+  );
+  const peers = new Awareness(second.document);
+  applyAwarenessUpdate(peers, new Uint8Array(await received), "remote");
+  expect(peers.getStates().get(first.document.clientID)).toEqual({
+    "apeiro:board": {
+      user: {
+        id: String(ownerId),
+        name: "Никита",
+        color: presenceColor(ownerId),
+        role: "owner",
+      },
+      cursor: { x: 1, y: 2 },
+    },
+    other: { user: { name: "Не трогаем" } },
+  });
+
+  const stranger = new Awareness(new Y.Doc());
+  stranger.setLocalState({ "apeiro:board": { user: { name: "Чужой" } } });
+  const rejected = next<string>(first.socket, "apeiro:error");
+  first.socket.emit(
+    "apeiro:awareness",
+    encodeAwarenessUpdate(stranger, [stranger.clientID]),
+  );
+  await expect(rejected).resolves.toBe(
+    "Присутствие должно описывать только этого участника",
+  );
+});
+
+it("склеивает журнал, когда с доски уходит последний участник", async () => {
+  const { store } = await start();
+  const first = await join();
+  first.document.getMap("elements").set("sticky", "Идея");
+  await vi.waitFor(() => expect(store.journal).toHaveLength(1));
+
+  first.socket.disconnect();
+
+  await vi.waitFor(() => expect(store.compactions).toBe(1));
+  expect(store.journal).toEqual([]);
+});
+
+it("отключает всех, если правку не удалось сохранить", async () => {
+  const { store } = await start();
+  const first = await join();
+  const second = await join();
+  store.failAppend = true;
+
+  const errors = Promise.all([
+    next<string>(first.socket, "apeiro:error"),
+    next<string>(second.socket, "apeiro:error"),
+  ]);
+  first.document.getMap("elements").set("sticky", "Идея");
+
+  await expect(errors).resolves.toEqual([
+    "Доска недоступна",
+    "Доска недоступна",
+  ]);
+});
+
+it("отключает при потоке изменений и молча режет поток присутствия", async () => {
+  await start();
+  const { socket, document } = await join();
+  const empty = Y.encodeStateAsUpdate(new Y.Doc());
+
+  const closed = next<string>(socket, "apeiro:error");
+  for (let index = 0; index < 400; index += 1) {
+    socket.emit("apeiro:update", empty);
+  }
+  await expect(closed).resolves.toBe("Слишком много изменений");
+  await vi.waitFor(() => expect(socket.connected).toBe(false));
+
+  const other = await join();
+  const watcher = await join();
+  const presence = new Awareness(other.document);
+  let heard = 0;
+  watcher.socket.on("apeiro:awareness", () => {
+    heard += 1;
+  });
+  const errors = silence(other.socket, "apeiro:error", 300);
+  for (let index = 0; index < 400; index += 1) {
+    presence.setLocalState({ "apeiro:board": { cursor: { x: index, y: 0 } } });
+    other.socket.emit(
+      "apeiro:awareness",
+      encodeAwarenessUpdate(presence, [other.document.clientID]),
+    );
+  }
+
+  await expect(errors).resolves.toBe(true);
+  expect(heard).toBeGreaterThan(0);
+  expect(heard).toBeLessThan(200);
+  expect(other.socket.connected).toBe(true);
+  document.destroy();
+});
+
+it("закрывает сокет документа, когда сессию отозвали", async () => {
+  vi.stubEnv("SOCKET_SESSION_CHECK_MS", "50");
+  const database = mockDatabase();
+  app = await setupBoardApp(database);
+  const { socket } = await join();
+
+  const closed = next<string>(socket, "apeiro:error");
+  database.revokedSessions.add(BigInt(ownerId));
+
+  await expect(closed).resolves.toBe("Сессия истекла");
+  await vi.waitFor(() => expect(socket.connected).toBe(false));
+});
+
+it("отклоняет правку сверх лимита элементов, а удаление пропускает", async () => {
+  const store = new InMemoryBoardDocumentStore();
+  const full = new Y.Doc();
+  const saved = full.getMap("apeiro:elements");
+  full.transact(() => {
+    for (let index = 0; index < BOARD_ELEMENTS_MAX; index += 1) {
+      saved.set(`e${index}`, index);
+    }
+  });
+  store.snapshot = Y.encodeStateAsUpdate(full);
+  await start(store);
+  const { socket, document } = await join();
+  const elements = document.getMap("apeiro:elements");
+
+  const rejected = next<string>(socket, "apeiro:error");
+  elements.set("extra", 1);
+
+  await expect(rejected).resolves.toBe(
+    `На доске не больше ${BOARD_ELEMENTS_MAX} элементов`,
+  );
+  expect(store.journal).toHaveLength(0);
+
+  const second = await join();
+  second.document.getMap("apeiro:elements").delete("e0");
+  await vi.waitFor(() => expect(store.journal).toHaveLength(1));
+});
+
+it("закрывает сокеты доски, когда её удалили", async () => {
+  await start();
+  const { socket } = await join();
+  const closed = next<string>(socket, "apeiro:error");
+
+  const response = await fetch(`${app!.url}/boards/${boardId}`, {
+    method: "DELETE",
+    headers: { Origin: appOrigin, Cookie: sessionCookie },
+  });
+
+  expect(response.status).toBe(204);
+  await expect(closed).resolves.toBe("Доску удалили");
+});
+
+// Socket.IO в браузере начинает с long-polling, а GET к своему сайту браузер шлёт
+// без Origin: пускаем по Sec-Fetch-Site, который ставит сам браузер.
+it("пускает браузер без Origin по Sec-Fetch-Site и отклоняет чужой сайт", async () => {
+  await start();
+  const connectWith = (fetchSite: string) => {
+    const socket = io(server(), {
+      transports: ["polling"],
+      forceNew: true,
+      reconnection: false,
+      extraHeaders: { cookie: sessionCookie, "sec-fetch-site": fetchSite },
+    });
+    return new Promise<string>((resolve) => {
+      socket.once("connect", () => {
+        socket.close();
+        resolve("connected");
+      });
+      socket.once("connect_error", (error) => {
+        socket.close();
+        resolve(error.message);
+      });
+    });
+  };
+
+  await expect(connectWith("same-origin")).resolves.toBe("connected");
+  await expect(connectWith("cross-site")).resolves.toBe("Нет доступа");
+});

@@ -1,14 +1,23 @@
 "use client";
 
+import type { CollaborationStatus } from "apeiro/react";
 import { useEffect, useRef } from "react";
 
 import { ConnectionStatus } from "@/shared/ui/connection-status";
 import { useToast } from "@/shared/ui/toast";
 
-import { useOnline } from "../../model/connection";
+import { useOnline } from "../../lib/use-online";
 
-export function ConnectionLabel() {
+type ConnectionProps = { status?: CollaborationStatus };
+
+// Связь пропадает и при живой сети: сервер перезапустился или сокет оборвался.
+function useConnected(status: CollaborationStatus | undefined) {
   const online = useOnline();
+  return online && status !== "disconnected" && status !== "error";
+}
+
+export function ConnectionLabel({ status }: ConnectionProps) {
+  const online = useConnected(status);
 
   return (
     <output className="flex min-w-0 items-center">
@@ -19,8 +28,8 @@ export function ConnectionLabel() {
   );
 }
 
-export function ConnectionToasts() {
-  const online = useOnline();
+export function ConnectionToasts({ status }: ConnectionProps) {
+  const online = useConnected(status);
   const toast = useToast();
   const wasOffline = useRef(false);
 

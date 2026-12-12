@@ -1,0 +1,406 @@
+import { randomUUID } from "node:crypto";
+
+import { CommentThreadSchema } from "@tabula/contracts/http/comments";
+import { BOARD_EVENTS_NAMESPACE } from "@tabula/contracts/ws";
+import { afterEach, expect, it, vi } from "vitest";
+
+import {
+  appOrigin,
+  boardId,
+  guestCookie,
+  guestId,
+  mockDatabase,
+  ownerId,
+  sessionCookie,
+  setupBoardApp,
+} from "./board-app.js";
+import { closeSockets, connectSocket, next } from "./board-sockets.js";
+
+let app: Awaited<ReturnType<typeof setupBoardApp>> | undefined;
+
+afterEach(async () => {
+  closeSockets();
+  await app?.close();
+  app = undefined;
+  vi.unstubAllEnvs();
+});
+
+const anchor = { elementId: "sticky-1", dx: 12, dy: -4, x: 300, y: 120 };
+
+function send(
+  path: string,
+  method: string,
+  body: unknown,
+  cookie = sessionCookie,
+) {
+  return fetch(`${app!.url}/boards/${boardId}/comments${path}`, {
+    method,
+    headers: {
+      Origin: appOrigin,
+      Cookie: cookie,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+function createThread(cookie = sessionCookie, id = randomUUID()) {
+  return send(
+    "",
+    "POST",
+    { id, messageId: randomUUID(), anchor, text: "Нужен кэш перед базой?" },
+    cookie,
+  );
+}
+
+it("создаёт ветку и сообщает о ней подписчикам", async () => {
+  app = await setupBoardApp(mockDatabase());
+  const events = await connectSocket(
+    app.origin,
+    sessionCookie,
+    BOARD_EVENTS_NAMESPACE,
+  );
+  await events.timeout(2000).emitWithAck("board:subscribe", { boardId });
+
+  const changed = next<{ thread: unknown }>(events, "comment:changed");
+  const response = await createThread();
+
+  expect(response.status).toBe(201);
+  const thread = CommentThreadSchema.parse(await response.json());
+  expect(thread).toMatchObject({
+    boardId,
+    anchor,
+    resolved: false,
+    createdBy: { id: ownerId, name: "Никита" },
+    messages: [{ text: "Нужен кэш перед базой?" }],
+  });
+  await expect(changed).resolves.toEqual({ boardId, thread });
+
+  const list = await fetch(`${app.url}/boards/${boardId}/comments`, {
+    headers: { Cookie: sessionCookie },
+  });
+  expect(await list.json()).toEqual([thread]);
+});
+
+it("не создаёт дубль при повторе запроса", async () => {
+  const database = mockDatabase();
+  app = await setupBoardApp(database);
+  const id = randomUUID();
+  const body = { id, messageId: randomUUID(), anchor, text: "Повтор" };
+
+  const first = await send("", "POST", body);
+  const second = await send("", "POST", body);
+
+  expect(await second.json()).toEqual(await first.json());
+  expect(database.commentThread.create).toHaveBeenCalledTimes(1);
+});
+
+it("не создаёт дубль, когда повтор пришёл одновременно с запросом", async () => {
+  const database = mockDatabase();
+  app = await setupBoardApp(database);
+  const body = {
+    id: randomUUID(),
+    messageId: randomUUID(),
+    anchor,
+    text: "Гонка",
+  };
+  // Оба запроса не нашли ветку и пошли её создавать: второй упрётся в первичный ключ.
+  database.commentThread.findUnique
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce(null);
+
+  const first = await send("", "POST", body);
+  const second = await send("", "POST", body);
+
+  expect(second.status).toBe(201);
+  expect(await second.json()).toEqual(await first.json());
+  expect(database.commentThread.create).toHaveBeenCalledTimes(2);
+});
+
+it("отвечает в ветке и не дублирует ответ при повторе", async () => {
+  app = await setupBoardApp(mockDatabase(ownerId, "viewer"));
+  const thread = CommentThreadSchema.parse(await (await createThread()).json());
+  const reply = { id: randomUUID(), text: "Да, вынесем в Redis" };
+
+  await send(`/${thread.id}/messages`, "POST", reply, guestCookie);
+  const repeated = await send(
+    `/${thread.id}/messages`,
+    "POST",
+    reply,
+    guestCookie,
+  );
+
+  const updated = CommentThreadSchema.parse(await repeated.json());
+  expect(updated.messages.map(({ text, author }) => [text, author.id])).toEqual(
+    [
+      ["Нужен кэш перед базой?", ownerId],
+      ["Да, вынесем в Redis", guestId],
+    ],
+  );
+});
+
+it("отвечает на конкретное сообщение ветки", async () => {
+  app = await setupBoardApp(mockDatabase());
+  const thread = CommentThreadSchema.parse(await (await createThread()).json());
+  const question = thread.messages[0]!;
+
+  const response = await send(`/${thread.id}/messages`, "POST", {
+    id: randomUUID(),
+    text: "Да, Redis",
+    replyToId: question.id,
+  });
+
+  expect(response.status).toBe(201);
+  const updated = CommentThreadSchema.parse(await response.json());
+  expect(
+    updated.messages.map(({ text, replyToId }) => [text, replyToId]),
+  ).toEqual([
+    ["Нужен кэш перед базой?", null],
+    ["Да, Redis", question.id],
+  ]);
+});
+
+it("не даёт ответить на сообщение из другой ветки", async () => {
+  const database = mockDatabase();
+  app = await setupBoardApp(database);
+  const first = CommentThreadSchema.parse(await (await createThread()).json());
+  const second = CommentThreadSchema.parse(await (await createThread()).json());
+
+  const response = await send(`/${second.id}/messages`, "POST", {
+    id: randomUUID(),
+    text: "Цитата не отсюда",
+    replyToId: first.messages[0]!.id,
+  });
+
+  expect(response.status).toBe(400);
+  expect(database.commentMessage.create).not.toHaveBeenCalled();
+});
+
+function request(path: string, method: string, cookie = sessionCookie) {
+  return fetch(`${app!.url}/boards/${boardId}/comments${path}`, {
+    method,
+    headers: { Origin: appOrigin, Cookie: cookie },
+  });
+}
+
+it("автор правит своё сообщение, и правка видна всем", async () => {
+  app = await setupBoardApp(mockDatabase());
+  const thread = CommentThreadSchema.parse(await (await createThread()).json());
+  const [first] = thread.messages;
+  const events = await connectSocket(
+    app.origin,
+    sessionCookie,
+    BOARD_EVENTS_NAMESPACE,
+  );
+  await events.timeout(2000).emitWithAck("board:subscribe", { boardId });
+  const changed = next<{ thread: unknown }>(events, "comment:changed");
+
+  const response = await send(`/${thread.id}/messages/${first!.id}`, "PATCH", {
+    text: "Нужен ли кэш перед базой?",
+  });
+
+  expect(response.status).toBe(200);
+  const edited = CommentThreadSchema.parse(await response.json());
+  expect(edited.messages[0]).toMatchObject({
+    text: "Нужен ли кэш перед базой?",
+    editedAt: expect.any(String),
+  });
+  await expect(changed).resolves.toEqual({ boardId, thread: edited });
+});
+
+it("не даёт править и удалять чужие сообщения", async () => {
+  app = await setupBoardApp(mockDatabase(ownerId, "viewer"));
+  const thread = CommentThreadSchema.parse(await (await createThread()).json());
+  const path = `/${thread.id}/messages/${thread.messages[0]!.id}`;
+
+  const edit = await send(path, "PATCH", { text: "Чужая правка" }, guestCookie);
+  const remove = await request(`/${thread.id}`, "DELETE", guestCookie);
+
+  expect(edit.status).toBe(403);
+  expect(remove.status).toBe(403);
+});
+
+it("удаляет свой ответ, а первое сообщение — только вместе с веткой", async () => {
+  app = await setupBoardApp(mockDatabase(ownerId, "viewer"));
+  const thread = CommentThreadSchema.parse(await (await createThread()).json());
+  const reply = { id: randomUUID(), text: "Удалю" };
+  await send(`/${thread.id}/messages`, "POST", reply, guestCookie);
+
+  const removed = await request(
+    `/${thread.id}/messages/${reply.id}`,
+    "DELETE",
+    guestCookie,
+  );
+  // Повтор после обрыва не ошибка: ответа уже нет.
+  const repeated = await request(
+    `/${thread.id}/messages/${reply.id}`,
+    "DELETE",
+    guestCookie,
+  );
+  const root = await request(
+    `/${thread.id}/messages/${thread.messages[0]!.id}`,
+    "DELETE",
+  );
+
+  expect(removed.status).toBe(200);
+  expect(
+    CommentThreadSchema.parse(await removed.json()).messages.map(
+      ({ text }) => text,
+    ),
+  ).toEqual(["Нужен кэш перед базой?"]);
+  expect(repeated.status).toBe(200);
+  expect(root.status).toBe(400);
+});
+
+it("автор удаляет ветку с ответами и сообщает подписчикам", async () => {
+  app = await setupBoardApp(mockDatabase(ownerId, "viewer"));
+  const thread = CommentThreadSchema.parse(await (await createThread()).json());
+  await send(
+    `/${thread.id}/messages`,
+    "POST",
+    { id: randomUUID(), text: "Ответ" },
+    guestCookie,
+  );
+  const events = await connectSocket(
+    app.origin,
+    guestCookie,
+    BOARD_EVENTS_NAMESPACE,
+  );
+  await events.timeout(2000).emitWithAck("board:subscribe", { boardId });
+  const deleted = next<unknown>(events, "comment:deleted");
+
+  const response = await request(`/${thread.id}`, "DELETE");
+  const repeated = await request(`/${thread.id}`, "DELETE");
+
+  expect(response.status).toBe(204);
+  expect(repeated.status).toBe(204);
+  await expect(deleted).resolves.toEqual({ boardId, threadId: thread.id });
+  const list = await fetch(`${app.url}/boards/${boardId}/comments`, {
+    headers: { Cookie: sessionCookie },
+  });
+  expect(await list.json()).toEqual([]);
+});
+
+it("отклоняет ответ с id сообщения из другой ветки", async () => {
+  app = await setupBoardApp(mockDatabase());
+  const first = CommentThreadSchema.parse(await (await createThread()).json());
+  const second = CommentThreadSchema.parse(await (await createThread()).json());
+
+  const response = await send(`/${second.id}/messages`, "POST", {
+    id: first.messages[0]!.id,
+    text: "Чужой id",
+  });
+
+  expect(response.status).toBe(409);
+});
+
+it("даёт наблюдателю комментировать и решать только свои ветки", async () => {
+  app = await setupBoardApp(mockDatabase(ownerId, "viewer"));
+  const ownerThread = CommentThreadSchema.parse(
+    await (await createThread()).json(),
+  );
+  const guestResponse = await createThread(guestCookie);
+  expect(guestResponse.status).toBe(201);
+  const guestThread = CommentThreadSchema.parse(await guestResponse.json());
+
+  const foreign = await send(
+    `/${ownerThread.id}`,
+    "PATCH",
+    { resolved: true },
+    guestCookie,
+  );
+  const own = await send(
+    `/${guestThread.id}`,
+    "PATCH",
+    { resolved: true },
+    guestCookie,
+  );
+  const byOwner = await send(`/${guestThread.id}`, "PATCH", {
+    resolved: false,
+  });
+
+  expect(foreign.status).toBe(403);
+  expect(await own.json()).toMatchObject({ resolved: true });
+  expect(await byOwner.json()).toMatchObject({ resolved: false });
+});
+
+it("переносит значок и не рассылает повтор того же переноса", async () => {
+  const database = mockDatabase();
+  app = await setupBoardApp(database);
+  const thread = CommentThreadSchema.parse(await (await createThread()).json());
+  const moved = { elementId: null, dx: 0, dy: 0, x: 40, y: 50 };
+
+  const first = await send(`/${thread.id}`, "PATCH", { anchor: moved });
+  const repeated = await send(`/${thread.id}`, "PATCH", { anchor: moved });
+  const empty = await send(`/${thread.id}`, "PATCH", {});
+
+  expect(await first.json()).toMatchObject({ anchor: moved, resolved: false });
+  expect(await repeated.json()).toMatchObject({ anchor: moved });
+  expect(database.commentThread.update).toHaveBeenCalledTimes(1);
+  expect(empty.status).toBe(400);
+});
+
+it("даёт наблюдателю переносить только свои значки", async () => {
+  app = await setupBoardApp(mockDatabase(ownerId, "viewer"));
+  const ownerThread = CommentThreadSchema.parse(
+    await (await createThread()).json(),
+  );
+  const moved = { anchor: { elementId: null, dx: 0, dy: 0, x: 1, y: 2 } };
+
+  const foreign = await send(`/${ownerThread.id}`, "PATCH", moved, guestCookie);
+
+  expect(foreign.status).toBe(403);
+});
+
+it("отклоняет пустой текст и сторонний Origin", async () => {
+  const database = mockDatabase();
+  app = await setupBoardApp(database);
+
+  const empty = await send("", "POST", {
+    id: randomUUID(),
+    messageId: randomUUID(),
+    anchor,
+    text: "   ",
+  });
+  const foreign = await fetch(`${app.url}/boards/${boardId}/comments`, {
+    method: "POST",
+    headers: {
+      Origin: "https://other.example.test",
+      Cookie: sessionCookie,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      id: randomUUID(),
+      messageId: randomUUID(),
+      anchor,
+      text: "Текст",
+    }),
+  });
+
+  expect(empty.status).toBe(400);
+  expect(foreign.status).toBe(403);
+  expect(database.commentThread.create).not.toHaveBeenCalled();
+});
+
+it("отвечает 404 на ветку другой доски", async () => {
+  app = await setupBoardApp(mockDatabase());
+
+  const response = await send(`/${randomUUID()}/messages`, "POST", {
+    id: randomUUID(),
+    text: "Ответ",
+  });
+
+  expect(response.status).toBe(404);
+});
+
+it("ограничивает частоту записей одного пользователя", async () => {
+  app = await setupBoardApp(mockDatabase());
+
+  const statuses: number[] = [];
+  for (let index = 0; index < 31; index += 1) {
+    statuses.push((await createThread()).status);
+  }
+
+  expect(statuses.slice(0, 30).every((status) => status === 201)).toBe(true);
+  expect(statuses.at(-1)).toBe(429);
+});

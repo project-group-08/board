@@ -1,85 +1,82 @@
-import { Board as ApeiroBoard } from "apeiro/react";
-import { useState } from "react";
+"use client";
 
-import "apeiro/styles.css";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 
-import { useTheme } from "@/shared/lib/theme";
+import {
+  boardQueryOptions,
+  boardVersionsQueryOptions,
+  commentThreadsQueryOptions,
+} from "@/shared/api";
 import { TooltipProvider } from "@/shared/ui/tooltip";
 
-import { boardConfig } from "../config/board";
-import { ActivityProvider } from "../model/activity";
-import { AiChatProvider } from "../model/ai-chat";
-import { BoardUiProvider, useBoardUi } from "../model/board-ui";
-import { CommentsProvider } from "../model/comments";
-import { PresenceProvider } from "../model/presence";
-import { AiButton } from "./ai/ai-button";
-import { AiChat } from "./ai/ai-chat";
-import { AiDraft } from "./ai/ai-draft";
-import { AskAiMenu } from "./ai/ask-ai-menu";
-import { Toolbar } from "./bottom-bar/toolbar";
-import { UndoRedo } from "./bottom-bar/undo-redo";
-import { Zoom } from "./bottom-bar/zoom";
-import { CommentsLayer } from "./comments/comments-layer";
-import { ConnectionToasts } from "./connection/connection";
-import { ExportArea } from "./export/export-area";
-import { ExportDialog } from "./export/export-dialog";
-import { ActivityRecorder } from "./history/activity-recorder";
-import { HistoryPanel } from "./history/history-panel";
-import { VersionBanner } from "./history/version-banner";
-import { SelectionPanel } from "./selection-panel/selection-panel";
-import { TextPanel } from "./text-panel/text-panel";
-import { BoardTopBar } from "./top-bar/board-top-bar";
+import { useBoardEvents } from "../api/board-events";
+import { BoardUiProvider } from "../model/board-ui";
+import type { CanvasState } from "./board-canvas";
+import type { BoardProgress } from "./board-loading";
+import { BoardLoadError } from "./board-message";
+import { LiveBoard } from "./live-board";
 
-export function Board() {
-  return (
-    <BoardUiProvider>
-      <PresenceProvider>
-        <CommentsProvider>
-          <ActivityProvider>
-            <AiChatProvider>
-              <BoardView />
-            </AiChatProvider>
-          </ActivityProvider>
-        </CommentsProvider>
-      </PresenceProvider>
-    </BoardUiProvider>
+type BoardProps = {
+  boardId: string;
+  onProgress: (progress: BoardProgress) => void;
+};
+
+export const Board = ({ boardId, onProgress }: BoardProps) => (
+  <BoardUiProvider>
+    <BoardLoader boardId={boardId} onProgress={onProgress} />
+  </BoardUiProvider>
+);
+
+// Название и роль приходят по REST; пока их нет, живую доску не открываем.
+const BoardLoader = ({ boardId, onProgress }: BoardProps) => {
+  const board = useQuery(boardQueryOptions(boardId));
+  const comments = useQuery({
+    ...commentThreadsQueryOptions(boardId),
+    enabled: board.isSuccess,
+  });
+  const versions = useInfiniteQuery({
+    ...boardVersionsQueryOptions(boardId),
+    enabled: board.isSuccess,
+  });
+  const [canvas, setCanvas] = useState<CanvasState>("loading");
+  useBoardEvents(boardId);
+
+  const steps = [
+    board.isSuccess,
+    canvas === "ready",
+    !comments.isPending,
+    !versions.isPending,
+  ];
+  const percent = Math.round(
+    (steps.filter(Boolean).length / steps.length) * 100,
   );
-}
+  const failed = board.isError || canvas === "failed";
 
-function BoardView() {
-  const { theme } = useTheme();
-  const startComment = useBoardUi((state) => state.startComment);
-  const [title, setTitle] = useState("Без названия");
+  useEffect(() => {
+    onProgress({ percent, failed });
+  }, [onProgress, percent, failed]);
+
+  if (board.isError) {
+    return (
+      <BoardLoadError
+        error={board.error}
+        onRetry={() => void board.refetch()}
+      />
+    );
+  }
+  if (!board.isSuccess) return null;
 
   return (
-    <ApeiroBoard
-      className="h-full w-full"
-      config={{
-        ...boardConfig,
-        theme,
-        onComment: startComment,
-      }}
-    >
+    <div className="h-full w-full" inert={!failed && percent < 100}>
       <TooltipProvider>
-        <ConnectionToasts />
-        <ActivityRecorder />
-        <CommentsLayer />
-        <AiDraft />
-        <SelectionPanel ai={<AskAiMenu />} />
-        <TextPanel />
-        <BoardTopBar title={title} onRename={setTitle} />
-        <HistoryPanel />
-        <VersionBanner />
-        <UndoRedo />
-        <div className="absolute bottom-[var(--space-16)] left-1/2 flex w-max max-w-[calc(100%-2*var(--space-16))] -translate-x-1/2 items-center gap-[var(--space-8)]">
-          <Toolbar />
-          <AiButton />
-          <AiChat />
-        </div>
-        <Zoom />
-        <ExportDialog title={title} />
-        <ExportArea title={title} />
+        <LiveBoard
+          boardId={boardId}
+          title={board.data.title}
+          role={board.data.role}
+          onCanvasChange={setCanvas}
+        />
       </TooltipProvider>
-    </ApeiroBoard>
+    </div>
   );
-}
+};

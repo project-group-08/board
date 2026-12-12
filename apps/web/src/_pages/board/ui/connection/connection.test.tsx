@@ -51,4 +51,24 @@ describe("Связь с доской", () => {
     expect(await screen.findByText("Связь восстановлена")).toBeInTheDocument();
     expect(screen.getByText("Доска обновлена")).toBeInTheDocument();
   });
+
+  it("показывает обрыв сокета при работающей сети и сообщает о возврате", async () => {
+    const { rerender } = render(
+      <ToastProvider>
+        <ConnectionLabel status="disconnected" />
+        <ConnectionToasts status="disconnected" />
+      </ToastProvider>,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Нет соединения");
+
+    rerender(
+      <ToastProvider>
+        <ConnectionLabel status="connected" />
+        <ConnectionToasts status="connected" />
+      </ToastProvider>,
+    );
+
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    expect(await screen.findByText("Связь восстановлена")).toBeInTheDocument();
+  });
 });

@@ -1,0 +1,246 @@
+import { chmod, readdir } from "node:fs/promises";
+
+import { FILE_MAX_SIZE } from "@tabula/contracts/common";
+import { BoardFileSchema } from "@tabula/contracts/http/files";
+import { afterEach, expect, it, vi } from "vitest";
+
+import {
+  appOrigin,
+  boardId,
+  guestId,
+  mockDatabase,
+  sessionCookie,
+  setupBoardApp,
+} from "./board-app.js";
+
+let app: Awaited<ReturnType<typeof setupBoardApp>> | undefined;
+
+afterEach(async () => {
+  await app?.close();
+  app = undefined;
+  vi.unstubAllEnvs();
+});
+
+const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+// Начало MP3 с тегом ID3.
+const mp3 = new Uint8Array([0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00]);
+
+function upload(
+  url: string,
+  body: Uint8Array | string,
+  type: string,
+  name = "file",
+) {
+  const form = new FormData();
+  form.append("file", new Blob([body], { type }), name);
+  return fetch(`${url}/boards/${boardId}/files`, {
+    method: "POST",
+    headers: { Origin: appOrigin, Cookie: sessionCookie },
+    body: form,
+  });
+}
+
+it("сохраняет картинку и отдаёт её с безопасными заголовками", async () => {
+  app = await setupBoardApp(mockDatabase());
+
+  const created = await upload(app.url, png, "image/png");
+
+  expect(created.status).toBe(201);
+  const file = BoardFileSchema.parse(await created.json());
+  expect(file).toMatchObject({
+    boardId,
+    kind: "image",
+    mime: "image/png",
+    size: png.byteLength,
+  });
+
+  const response = await fetch(`${app.url.replace(/\/api$/, "")}${file.url}`, {
+    headers: { Cookie: sessionCookie },
+  });
+
+  expect(response.status).toBe(200);
+  expect(response.headers.get("content-type")).toBe("image/png");
+  expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+  expect(response.headers.get("cache-control")).toContain("private");
+  expect(response.headers.get("accept-ranges")).toBe("bytes");
+  expect(new Uint8Array(await response.arrayBuffer())).toEqual(png);
+});
+
+// Плеер перематывает, запрашивая часть файла: без ответа 206 Chrome начинает аудио сначала.
+it("отдаёт часть файла по заголовку Range", async () => {
+  app = await setupBoardApp(mockDatabase());
+  const file = BoardFileSchema.parse(
+    await (await upload(app.url, mp3, "audio/mpeg")).json(),
+  );
+  const read = (range: string) =>
+    fetch(`${app?.url.replace(/\/api$/, "")}${file.url}`, {
+      headers: { Cookie: sessionCookie, Range: range },
+    });
+
+  const middle = await read("bytes=2-5");
+  expect(middle.status).toBe(206);
+  expect(middle.headers.get("content-range")).toBe(`bytes 2-5/${mp3.length}`);
+  expect(middle.headers.get("content-length")).toBe("4");
+  expect(middle.headers.get("content-type")).toBe("audio/mpeg");
+  expect(new Uint8Array(await middle.arrayBuffer())).toEqual(mp3.slice(2, 6));
+
+  const tail = await read("bytes=-3");
+  expect(tail.status).toBe(206);
+  expect(new Uint8Array(await tail.arrayBuffer())).toEqual(mp3.slice(-3));
+
+  const whole = await read("bytes=0-1,4-5");
+  expect(whole.status).toBe(200);
+  expect(new Uint8Array(await whole.arrayBuffer())).toEqual(mp3);
+});
+
+it("отвечает 416 на часть за концом файла и не кэширует ответ", async () => {
+  app = await setupBoardApp(mockDatabase());
+  const file = BoardFileSchema.parse(
+    await (await upload(app.url, mp3, "audio/mpeg")).json(),
+  );
+
+  const response = await fetch(`${app.url.replace(/\/api$/, "")}${file.url}`, {
+    headers: { Cookie: sessionCookie, Range: `bytes=${mp3.length}-` },
+  });
+
+  expect(response.status).toBe(416);
+  expect(response.headers.get("content-range")).toBe(`bytes */${mp3.length}`);
+  expect(response.headers.get("cache-control") ?? "").not.toContain(
+    "immutable",
+  );
+});
+
+it("сохраняет имя файла в UTF-8 без пути и по длине колонки", async () => {
+  const database = mockDatabase();
+  app = await setupBoardApp(database);
+
+  const plain = await upload(app.url, png, "image/png", "Схема доски.png");
+  const dirty = await upload(
+    app.url,
+    png,
+    "image/png",
+    "..\\папка\\заметка.png",
+  );
+  const long = await upload(
+    app.url,
+    png,
+    "image/png",
+    `${"я".repeat(300)}.png`,
+  );
+
+  expect(await plain.json()).toMatchObject({ name: "Схема доски.png" });
+  expect(await dirty.json()).toMatchObject({ name: "заметка.png" });
+  expect(await long.json()).toMatchObject({ name: "я".repeat(255) });
+});
+
+it("помечает загрузку failed, если хранилище не записало файл", async () => {
+  const database = mockDatabase();
+  app = await setupBoardApp(database);
+  await chmod(app.storageDir, 0o500);
+
+  const response = await upload(app.url, png, "image/png");
+
+  expect(response.status).toBe(500);
+  expect([...database.assets.values()].map(({ status }) => status)).toEqual([
+    "failed",
+  ]);
+  await chmod(app.storageDir, 0o700);
+});
+
+it("определяет аудио по типу файла", async () => {
+  app = await setupBoardApp(mockDatabase());
+
+  const created = await upload(app.url, mp3, "audio/mpeg");
+
+  expect(await created.json()).toMatchObject({ kind: "audio" });
+});
+
+it("отклоняет файл, содержимое которого не совпадает с типом", async () => {
+  const database = mockDatabase();
+  app = await setupBoardApp(database);
+
+  const html = await upload(app.url, "<html><script>", "image/png");
+  const imageAsAudio = await upload(app.url, png, "audio/mpeg");
+
+  expect(html.status).toBe(415);
+  expect(imageAsAudio.status).toBe(415);
+  expect(database.asset.create).not.toHaveBeenCalled();
+  expect(await readdir(app.storageDir)).toEqual([]);
+});
+
+it("ограничивает частоту загрузок одного пользователя", async () => {
+  const database = mockDatabase();
+  app = await setupBoardApp(database);
+  const url = app.url;
+
+  const statuses = [];
+  for (let index = 0; index < 31; index += 1) {
+    statuses.push((await upload(url, png, "image/png")).status);
+  }
+
+  expect(statuses.slice(0, 30).every((status) => status === 201)).toBe(true);
+  expect(statuses[30]).toBe(429);
+  expect(database.asset.create).toHaveBeenCalledTimes(30);
+});
+
+it("отклоняет SVG и ничего не сохраняет", async () => {
+  const database = mockDatabase();
+  app = await setupBoardApp(database);
+
+  const response = await upload(app.url, "<svg/>", "image/svg+xml");
+
+  expect(response.status).toBe(415);
+  expect(database.asset.create).not.toHaveBeenCalled();
+  expect(await readdir(app.storageDir)).toEqual([]);
+});
+
+it("меряет картинку её лимитом, хотя общий потолок выше", async () => {
+  const database = mockDatabase();
+  app = await setupBoardApp(database);
+
+  const response = await upload(
+    app.url,
+    new Uint8Array(FILE_MAX_SIZE.image + 1),
+    "image/png",
+  );
+
+  expect(response.status).toBe(413);
+  expect(database.asset.create).not.toHaveBeenCalled();
+});
+
+it("не даёт наблюдателю загружать файлы", async () => {
+  const database = mockDatabase(guestId, "viewer");
+  app = await setupBoardApp(database);
+
+  const response = await upload(app.url, png, "image/png");
+
+  expect(response.status).toBe(403);
+  expect(database.asset.create).not.toHaveBeenCalled();
+});
+
+it("отклоняет загрузку со стороннего Origin", async () => {
+  const database = mockDatabase();
+  app = await setupBoardApp(database);
+  const form = new FormData();
+  form.append("file", new Blob([png], { type: "image/png" }), "file");
+
+  const response = await fetch(`${app.url}/boards/${boardId}/files`, {
+    method: "POST",
+    headers: { Origin: "https://other.example.test", Cookie: sessionCookie },
+    body: form,
+  });
+
+  expect(response.status).toBe(403);
+  expect(database.asset.create).not.toHaveBeenCalled();
+});
+
+it("отвечает 404 на файл, которого нет на этой доске", async () => {
+  app = await setupBoardApp(mockDatabase());
+
+  const response = await fetch(
+    `${app.url}/boards/${boardId}/files/9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d`,
+    { headers: { Cookie: sessionCookie } },
+  );
+
+  expect(response.status).toBe(404);
+});
