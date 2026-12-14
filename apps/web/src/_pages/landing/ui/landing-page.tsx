@@ -1,5 +1,4 @@
 import { ArrowRight, Group, ZoomInIcon } from "lucide-react";
-import Image from "next/image";
 import Link from "next/link";
 
 import { AuthEntry, AuthLink } from "@/features/auth";
@@ -15,6 +14,7 @@ import { SiteFooter } from "@/shared/ui/site-footer";
 import { SiteHeader } from "@/shared/ui/site-header";
 
 import { LandingSection } from "./landing-section";
+import ThemeImage from "./theme-image";
 
 const focus =
   "focus-visible:outline-2 focus-visible:outline-transparent focus-visible:shadow-[var(--shadow-focus)]";
@@ -163,8 +163,8 @@ function LandingContent() {
                   </a>
                 </div>
               </div>
-              <Image
-                src="/images/preview.png"
+              <ThemeImage
+                src="preview"
                 alt="Пример доски Tabula"
                 width={1120}
                 height={720}
@@ -197,8 +197,8 @@ function LandingContent() {
                   <FeatureCard
                     variant="media-top"
                     media={
-                      <Image
-                        src="/images/connections.png"
+                      <ThemeImage
+                        src="connections"
                         alt="Пример связывания элементов стрелками"
                         width={688}
                         height={324}
@@ -262,8 +262,8 @@ function LandingContent() {
                   <CheckItem text="Подведёт итог и подскажет, что добавить" />
                 </div>
               </div>
-              <Image
-                src="/images/ai.png"
+              <ThemeImage
+                src="ai"
                 width={528}
                 height={400}
                 alt="Возможности ИИ применимые к доске"
@@ -293,8 +293,8 @@ function LandingContent() {
                 <FeatureCard
                   variant="media-bottom"
                   media={
-                    <Image
-                      src="/images/together.png"
+                    <ThemeImage
+                      src="together"
                       alt="Массовое пользование доской"
                       width={688}
                       height={328}
@@ -307,8 +307,8 @@ function LandingContent() {
                 <FeatureCard
                   variant="media-bottom"
                   media={
-                    <Image
-                      src="/images/history.png"
+                    <ThemeImage
+                      src="history"
                       alt="Сохраненная история изменений доски"
                       width={320}
                       height={280}
