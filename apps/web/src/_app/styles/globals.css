@@ -70,6 +70,7 @@
   --color-overlay: rgb(0 0 0 / 50%);
   --color-preview-shadow: #fff;
   --color-divider: rgba(238, 238, 240, 1);
+  --color-sidebar-divider: var(--color-divider);
   --radius-xs: 4px;
   --radius-sm: 8px;
   --radius-md: 12px;
@@ -137,6 +138,7 @@
   --color-shadow: rgb(0 0 0 / 0%);
   --color-overlay: rgb(0 0 0 / 60%);
   --color-preview-shadow: rgb(0 0 0 / 50%);
+  --color-sidebar-divider: #1e1e21;
 }
 
 body {

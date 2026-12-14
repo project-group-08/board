@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | `apps/web` | Next.js 16, FSD 2.1, shadcn/ui и Tailwind | [apps/web/AGENTS.md](apps/web/AGENTS.md) |
 | `apps/api` | NestJS: REST, Socket.IO | [apps/api/AGENTS.md](apps/api/AGENTS.md) |
-| `apps/worker` | BullMQ: ИИ, файлы, Telegram (добавим при необходимости) | |
+| `apps/worker` | BullMQ: асинхронная отправка писем авторизации | |
 | `packages/contracts` | схемы Zod и типы: DTO, события сокета, элементы доски, ответы ИИ | [packages/contracts/AGENTS.md](packages/contracts/AGENTS.md) |
 | `packages/board-doc` | устройство документа доски на Yjs, без DOM | [packages/board-doc/AGENTS.md](packages/board-doc/AGENTS.md) |
 | `apeiro` (зависимость `apps/web`) | движок доски: холст на WebGPU/WebGL2, инструменты, отмена, React-обвязка ([ADR-0013](docs/adr/0013-apeiro-board-engine.md)) | |

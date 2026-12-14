@@ -4,12 +4,13 @@ import {
   Inject,
   Injectable,
   UnauthorizedException,
+  ServiceUnavailableException,
+  Logger,
 } from "@nestjs/common";
-import { ConfigService } from "@nestjs/config";
-import { Mailer } from "@nestjs/mail";
 import type { AuthSession } from "@tabula/contracts/http/auth";
 
 import { PrismaService } from "../../prisma/prisma.service.js";
+import { AuthEmailQueue } from "./auth-email.queue.js";
 import { createAuthToken, hashAuthToken } from "./auth-token.js";
 import type { SessionUser } from "./session-request.js";
 import { SessionService } from "./session.service.js";
@@ -17,8 +18,12 @@ import { SessionService } from "./session.service.js";
 const EMAIL_LINK_TTL = 15 * 60_000;
 const EMAIL_LINK_COOLDOWN = 60_000;
 
-function profile(username: string | null): AuthSession {
-  return { username, needsProfile: username === null };
+function profile(user: Pick<SessionUser, "username" | "email">): AuthSession {
+  return {
+    email: user.email,
+    username: user.username,
+    needsProfile: user.username === null,
+  };
 }
 
 @Injectable()
@@ -27,8 +32,7 @@ export class AuthService {
 
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
-    @Inject(Mailer) private readonly mailer: Mailer,
-    @Inject(ConfigService) private readonly config: ConfigService,
+    @Inject(AuthEmailQueue) private readonly queue: AuthEmailQueue,
     @Inject(SessionService) private readonly sessions: SessionService,
   ) {}
 
@@ -41,31 +45,45 @@ export class AuthService {
       );
     }
 
-    const link = new URL(
-      "/auth/confirm",
-      this.config.getOrThrow<string>("APP_URL"),
-    );
     const token = createAuthToken();
-    link.hash = new URLSearchParams({ token }).toString();
-
+    const tokenHash = hashAuthToken(token);
+    const expiresAt = new Date(Date.now() + EMAIL_LINK_TTL);
     this.emailLinkCooldowns.add(normalizedEmail);
-    setTimeout(() => {
+    try {
+      await this.prisma.emailVerificationToken.create({
+        data: {
+          email: normalizedEmail,
+          token_hash: tokenHash,
+          expires_at: expiresAt,
+        },
+      });
+      try {
+        await this.queue.enqueue({
+          email: normalizedEmail,
+          token,
+          expiresAt: expiresAt.toISOString(),
+        });
+      } catch {
+        await this.prisma.emailVerificationToken
+          .updateMany({
+            where: { token_hash: tokenHash, used_at: null },
+            data: { revoked_at: new Date() },
+          })
+          .catch(() =>
+            Logger.error("Не удалось отозвать ссылку после ошибки очереди"),
+          );
+        throw new ServiceUnavailableException(
+          "Не удалось поставить письмо в очередь",
+        );
+      }
+    } catch (error) {
       this.emailLinkCooldowns.delete(normalizedEmail);
-    }, EMAIL_LINK_COOLDOWN).unref();
-
-    await this.prisma.emailVerificationToken.create({
-      data: {
-        email: normalizedEmail,
-        token_hash: hashAuthToken(token),
-        expires_at: new Date(Date.now() + EMAIL_LINK_TTL),
-      },
-    });
-
-    await this.mailer.send({
-      to: normalizedEmail,
-      subject: "Вход в Tabula",
-      text: `Перейдите по ссылке для входа: ${link.href}`,
-    });
+      throw error;
+    }
+    setTimeout(
+      () => this.emailLinkCooldowns.delete(normalizedEmail),
+      EMAIL_LINK_COOLDOWN,
+    ).unref();
   }
 
   verifyEmailLink(token: string) {
@@ -94,7 +112,7 @@ export class AuthService {
         where: { email },
         create: { email, email_verified_at: now },
         update: { email },
-        select: { id: true, username: true },
+        select: { id: true, username: true, email: true },
       });
       await tx.user.updateMany({
         where: { id: user.id, email_verified_at: null },
@@ -102,12 +120,12 @@ export class AuthService {
       });
 
       const credentials = await this.sessions.create(tx, user.id, now);
-      return { profile: profile(user.username), credentials };
+      return { profile: profile(user), credentials };
     });
   }
 
   getProfile(user: SessionUser): AuthSession {
-    return profile(user.username);
+    return profile(user);
   }
 
   async updateProfile(
@@ -117,8 +135,8 @@ export class AuthService {
     const updated = await this.prisma.user.update({
       where: { id: user.id },
       data: { username, updated_at: new Date() },
-      select: { username: true },
+      select: { username: true, email: true },
     });
-    return profile(updated.username);
+    return profile(updated);
   }
 }

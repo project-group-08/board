@@ -62,7 +62,7 @@ describe("WorkspaceMenu", () => {
       checked: true,
     });
     expect(selected.querySelector("svg")).toBeInTheDocument();
-    expect(selected).not.toHaveClass("bg-muted");
+    expect(selected).toHaveAttribute("data-checked");
     expect(within(selected).queryByRole("figure")).not.toBeInTheDocument();
     await user.click(
       screen.getByRole("menuitemradio", {

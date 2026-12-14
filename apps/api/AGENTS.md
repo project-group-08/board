@@ -28,8 +28,9 @@ NestJS 12, Socket.IO 4 и Prisma 7 ([ADR-0009](../../docs/adr/0009-nestjs-prisma
 - Фронт и API на одном домене через Caddy ([ADR-0004](../../docs/adr/0004-single-domain-caddy.md)): CORS не включаем.
 - Ключи LLM, S3, Telegram и SMTP живут только здесь и в `apps/worker`.
 - Схему базы меняем только миграциями Prisma из репозитория (`apps/api/prisma`).
+- Все даты храним в UTC в `timestamp(6)`. Разрешения храним в БД и проверяем в области соответствующего пространства или доски ([ADR-0015](../../docs/adr/0015-access-matrix-and-utc.md)).
 - Prisma 7: у CLI метка `latest` в npm указывает на 8.0 RC, версию из catalog не поднимай, `prisma` и `@prisma/client` держим одной версии.
-- Для запуска авторизации нужны `DATABASE_URL`, `APP_URL` и локальные PostgreSQL и Mailpit. За Caddy задавай `TRUSTED_PROXY` адресом или подсетью доверенного прокси, чтобы ограничение по IP считалось по клиентам.
+- Для запуска авторизации нужны `DATABASE_URL`, `APP_URL` и локальные PostgreSQL, Redis, воркер и Mailpit. Для очереди задайте REDIS_URL и общий с воркером MAIL_QUEUE_KEY. За Caddy задавай `TRUSTED_PROXY` адресом или подсетью доверенного прокси, чтобы ограничение по IP считалось по клиентам.
 
 ## Документация
 

@@ -14,6 +14,7 @@ export type VerifyEmailLink = z.infer<typeof VerifyEmailLinkSchema>;
 export const AuthSessionSchema = z.object({
   username: z.string().nullable(),
   needsProfile: z.boolean(),
+  email: z.email(),
 });
 
 export type AuthSession = z.infer<typeof AuthSessionSchema>;

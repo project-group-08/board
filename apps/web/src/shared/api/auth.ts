@@ -16,11 +16,21 @@ export class AuthRequestError extends Error {
   }
 }
 
-async function request(path: string, method: string, body?: object) {
-  const response = await fetch(`/api/auth/${path}`, {
+type ApiRequestOptions = {
+  method?: "GET" | "POST" | "PATCH";
+  body?: object;
+  signal?: AbortSignal;
+};
+
+async function request(
+  path: string,
+  { method = "GET", body, signal }: ApiRequestOptions = {},
+) {
+  const response = await fetch(path, {
     method,
     credentials: "same-origin",
     cache: "no-store",
+    signal,
     ...(body
       ? {
           headers: { "Content-Type": "application/json" },
@@ -35,7 +45,7 @@ async function request(path: string, method: string, body?: object) {
 }
 
 export async function requestEmailLink(body: RequestEmailLink) {
-  await request("email-link", "POST", body);
+  await request("/api/auth/email-link", { method: "POST", body });
 }
 
 export async function verifyEmailLink(body: VerifyEmailLink) {
@@ -43,7 +53,9 @@ export async function verifyEmailLink(body: VerifyEmailLink) {
     throw new AuthRequestError(400, "Некорректная ссылка");
   }
   return AuthSessionSchema.parse(
-    await (await request("email-link/verify", "POST", body)).json(),
+    await (
+      await request("/api/auth/email-link/verify", { method: "POST", body })
+    ).json(),
   );
 }
 
@@ -54,11 +66,11 @@ async function refreshSession() {
     const refresh = async () => {
       // Другая вкладка могла обновить cookie, пока эта ждала блокировку.
       try {
-        await request("session", "GET");
+        await request("/api/auth/session");
       } catch (error) {
         if (!(error instanceof AuthRequestError) || error.status !== 401)
           throw error;
-        await request("refresh", "POST");
+        await request("/api/auth/refresh", { method: "POST" });
       }
     };
     refreshInFlight = (
@@ -72,20 +84,24 @@ async function refreshSession() {
   await refreshInFlight;
 }
 
-async function withSession(path: string, method: string, body?: object) {
+export async function requestWithSession(
+  path: string,
+  options?: ApiRequestOptions,
+) {
   try {
-    return await request(path, method, body);
+    return await request(path, options);
   } catch (error) {
     if (!(error instanceof AuthRequestError) || error.status !== 401)
       throw error;
+    options?.signal?.throwIfAborted();
     await refreshSession();
-    return request(path, method, body);
+    return request(path, options);
   }
 }
 
 export async function readAuthSession() {
   return AuthSessionSchema.parse(
-    await (await withSession("session", "GET")).json(),
+    await (await requestWithSession("/api/auth/session")).json(),
   );
 }
 
@@ -103,6 +119,8 @@ export function authSessionQueryOptions() {
 
 export async function updateAuthProfile(body: UpdateAuthProfile) {
   return AuthSessionSchema.parse(
-    await (await withSession("profile", "PATCH", body)).json(),
+    await (
+      await requestWithSession("/api/auth/profile", { method: "PATCH", body })
+    ).json(),
   );
 }

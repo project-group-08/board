@@ -60,7 +60,7 @@ export function BoardCard(props: BoardCardProps) {
         <div
           className={`flex min-w-0 flex-col gap-[var(--space-4)] pt-[var(--space-12)] pb-[var(--space-4)] pl-[var(--space-8)] ${props.menu ? "pr-[48px]" : "pr-[var(--space-8)]"}`}
         >
-          <span className="text-foreground min-w-0 [overflow-wrap:anywhere] [font:var(--type-label)]">
+          <span className="text-foreground min-w-0 truncate [font:var(--type-label)]">
             {props.title}
           </span>
           <span className="text-muted-foreground min-w-0 [overflow-wrap:anywhere] [font:var(--type-caption)]">
