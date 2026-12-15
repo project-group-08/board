@@ -5,6 +5,8 @@ import { Test } from "@nestjs/testing";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { AppModule } from "../src/app.module.js";
+import { AssetsService } from "../src/modules/files/assets.service.js";
+import { FileStorage } from "../src/modules/files/file-storage.js";
 import { WorkspacesService } from "../src/modules/workspaces/workspaces.service.js";
 import { PrismaService } from "../src/prisma/prisma.service.js";
 
@@ -12,7 +14,7 @@ const accessToken = randomBytes(32).toString("base64url");
 const workspaceId = "8aee5cc0-dedf-4ced-8f91-79c2fd3bbf34";
 
 function mockDatabase() {
-  return {
+  const database = {
     session: {
       findUnique: vi
         .fn<
@@ -32,11 +34,21 @@ function mockDatabase() {
       deleteMany: vi.fn<() => Promise<{ count: number }>>(),
       findUnique: vi.fn<() => Promise<unknown>>(),
     },
+    asset: {
+      updateMany: vi
+        .fn<() => Promise<{ count: number }>>()
+        .mockResolvedValue({ count: 0 }),
+    },
+  };
+  return {
+    ...database,
+    $transaction: <T>(run: (tx: typeof database) => Promise<T>) =>
+      run(database),
   };
 }
 
 function mockServiceDatabase() {
-  return {
+  const database = {
     workspace: {
       create: vi.fn<() => Promise<unknown>>(),
       updateManyAndReturn: vi.fn<() => Promise<unknown[]>>(),
@@ -45,6 +57,16 @@ function mockServiceDatabase() {
       deleteMany: vi.fn<() => Promise<{ count: number }>>(),
       findUnique: vi.fn<() => Promise<unknown>>(),
     },
+    asset: {
+      updateMany: vi
+        .fn<() => Promise<{ count: number }>>()
+        .mockResolvedValue({ count: 0 }),
+    },
+  };
+  return {
+    ...database,
+    $transaction: <T>(run: (tx: typeof database) => Promise<T>) =>
+      run(database),
   };
 }
 
@@ -77,7 +99,9 @@ async function setupService(database: ReturnType<typeof mockServiceDatabase>) {
   const serviceModule = await Test.createTestingModule({
     providers: [
       WorkspacesService,
+      AssetsService,
       { provide: PrismaService, useValue: database },
+      { provide: FileStorage, useValue: {} },
     ],
   }).compile();
 
@@ -147,6 +171,7 @@ it("возвращает workspace пользователя через GET", asy
       id: workspaceId,
       name: "Команда",
       personal_user_id: null,
+      logo_asset_id: null,
       _count: { members: 3 },
     },
   ];
@@ -163,6 +188,7 @@ it("возвращает workspace пользователя через GET", asy
         name: "Команда",
         memberCount: 3,
         personal: false,
+        logoUrl: null,
       },
     ],
   });
@@ -173,6 +199,7 @@ it("возвращает workspace пользователя через GET", asy
       id: true,
       name: true,
       personal_user_id: true,
+      logo_asset_id: true,
       _count: { select: { members: true } },
     },
   });
@@ -367,6 +394,7 @@ it("сервис выбирает только workspace пользовател�
       id: workspaceId,
       name: "Команда",
       personal_user_id: null,
+      logo_asset_id: null,
       _count: { members: 2 },
     },
   ];
@@ -380,6 +408,7 @@ it("сервис выбирает только workspace пользовател�
         name: "Команда",
         memberCount: 2,
         personal: false,
+        logoUrl: null,
       },
     ],
   });
@@ -390,6 +419,7 @@ it("сервис выбирает только workspace пользовател�
       id: true,
       name: true,
       personal_user_id: true,
+      logo_asset_id: true,
       _count: { select: { members: true } },
     },
   });
@@ -404,18 +434,21 @@ it("сервис ставит личное пространство пользо
       id: workspaceId,
       name: "Команда",
       personal_user_id: null,
+      logo_asset_id: null,
       _count: { members: 3 },
     },
     {
       id: otherPersonalId,
       name: "Личное пространство",
       personal_user_id: 8,
+      logo_asset_id: null,
       _count: { members: 2 },
     },
     {
       id: personalId,
       name: "Личное пространство",
       personal_user_id: 7,
+      logo_asset_id: null,
       _count: { members: 1 },
     },
   ]);

@@ -1,4 +1,8 @@
+import type { ServerResponse } from "node:http";
+import { tmpdir } from "node:os";
+
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -11,12 +15,19 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Query,
+  Res,
   StandardSchemaValidationPipe,
+  StreamableFile,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from "@nestjs/common";
+import { FileInterceptor } from "@nestjs/platform-express";
 import { ApiCreatedResponse, ApiOkResponse } from "@nestjs/swagger";
 import { Throttle, ThrottlerGuard } from "@nestjs/throttler";
+import { WORKSPACE_LOGO_MAX_SIZE } from "@tabula/contracts/common";
 import {
   BoardListPageSchema,
   BoardListQuerySchema,
@@ -30,6 +41,7 @@ import {
   CreateWorkspaceSchema,
   EditWorkspaceSchema,
   GetWorkspacesResponseSchema,
+  WorkspaceLogoSchema,
   WorkspaceMembersResponseSchema,
   type CreateWorkspace,
   type EditWorkspace,
@@ -42,6 +54,7 @@ import { CurrentUser } from "../auth/current-user.decorator.js";
 import type { SessionUser } from "../auth/session-request.js";
 import { SessionGuard } from "../auth/session.guard.js";
 import { BoardsService } from "../boards/boards.service.js";
+import type { UploadedFile as UploadedFileData } from "../files/files.service.js";
 import { WorkspacesService } from "./workspaces.service.js";
 
 const createBoardThrottle = userThrottle(30);
@@ -92,6 +105,58 @@ export class WorkspacesController {
     @Param("workspaceId", ParseUUIDPipe) workspaceId: string,
   ) {
     return this.workspaces.removeWorkspace(workspaceId, user.id);
+  }
+
+  @Put(":workspaceId/logo")
+  @UseGuards(AuthOriginGuard, ThrottlerGuard)
+  @Throttle(userThrottle(20))
+  @UseInterceptors(
+    FileInterceptor("file", {
+      dest: tmpdir(),
+      limits: { fileSize: WORKSPACE_LOGO_MAX_SIZE, files: 1, fields: 0 },
+    }),
+  )
+  @ApiOkResponse({ standardSchema: WorkspaceLogoSchema })
+  uploadLogo(
+    @CurrentUser() user: SessionUser,
+    @Param("workspaceId", ParseUUIDPipe) workspaceId: string,
+    @UploadedFile() file: UploadedFileData | undefined,
+  ) {
+    if (!file) {
+      throw new BadRequestException("Нет файла в поле file");
+    }
+    return this.workspaces.uploadLogo(workspaceId, user.id, file);
+  }
+
+  @Delete(":workspaceId/logo")
+  @UseGuards(AuthOriginGuard)
+  @HttpCode(HttpStatus.NO_CONTENT)
+  removeLogo(
+    @CurrentUser() user: SessionUser,
+    @Param("workspaceId", ParseUUIDPipe) workspaceId: string,
+  ) {
+    return this.workspaces.removeLogo(workspaceId, user.id);
+  }
+
+  @Get(":workspaceId/logo/:logoId")
+  async readLogo(
+    @CurrentUser() user: SessionUser,
+    @Param("workspaceId", ParseUUIDPipe) workspaceId: string,
+    @Param("logoId", ParseUUIDPipe) logoId: string,
+    @Res({ passthrough: true }) response: ServerResponse,
+  ) {
+    const logo = await this.workspaces.readLogo(workspaceId, logoId, user.id);
+    response.setHeader("X-Content-Type-Options", "nosniff");
+    response.setHeader(
+      "Content-Security-Policy",
+      "default-src 'none'; sandbox",
+    );
+    response.setHeader("Cache-Control", "private, max-age=31536000, immutable");
+    return new StreamableFile(logo.stream, {
+      type: logo.mime,
+      length: logo.size,
+      disposition: "inline",
+    });
   }
 
   @Get(":workspaceId/members")
