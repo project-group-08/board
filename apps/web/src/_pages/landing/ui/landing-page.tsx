@@ -1,4 +1,5 @@
 import { ArrowRight, Group, ZoomInIcon } from "lucide-react";
+import { Metadata } from "next";
 import Link from "next/link";
 
 import { AuthEntry, AuthLink } from "@/features/auth";
@@ -15,7 +16,6 @@ import { SiteHeader } from "@/shared/ui/site-header";
 
 import { LandingSection } from "./landing-section";
 import ThemeImage from "./theme-image";
-import { Metadata } from "next";
 
 const focus =
   "focus-visible:outline-2 focus-visible:outline-transparent focus-visible:shadow-[var(--shadow-focus)]";
@@ -33,7 +33,6 @@ export function LandingPage() {
     </AuthEntry>
   );
 }
-
 
 function LandingContent() {
   return (
