@@ -87,6 +87,7 @@ describe("Select", () => {
     );
     const trigger = screen.getByRole("combobox", { name: "Роль" });
     await user.click(trigger);
+    await screen.findByRole("listbox");
     await user.click(screen.getByRole("button", { name: "Другое действие" }));
     expect(trigger).toHaveAttribute("aria-expanded", "false");
     expect(outside).toHaveBeenCalledOnce();

@@ -104,6 +104,7 @@ describe("FilterButton stories", () => {
     expect(trigger).toHaveTextContent(/: я$/);
     expect(trigger).toHaveAttribute("aria-expanded", "false");
     await user.click(trigger);
+    await screen.findByRole("menu");
     await user.keyboard("{Escape}");
     await waitFor(() => expect(trigger).toHaveFocus());
     expect(trigger).toHaveAttribute("aria-expanded", "false");
