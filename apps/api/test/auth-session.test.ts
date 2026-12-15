@@ -42,6 +42,11 @@ function mockDatabase(username: string | null = null) {
           email: "user@example.test",
         }),
     },
+    workspace: {
+      upsert: vi
+        .fn<() => Promise<{ id: string }>>()
+        .mockResolvedValue({ id: "5d2a9c1e-7b3f-4e8a-9c6d-2f1e0a3b4c5d" }),
+    },
     session: {
       create: vi.fn<() => Promise<object>>().mockResolvedValue({}),
       findUnique: vi
@@ -223,6 +228,17 @@ it("погашает ссылку и выдаёт сессию только од
       create: expect.objectContaining({ email_verified_at: expect.any(Date) }),
     }),
   );
+  expect(database.workspace.upsert).toHaveBeenCalledExactlyOnceWith({
+    where: { personal_user_id: 1 },
+    create: {
+      name: "Личное пространство",
+      created_by: 1,
+      personal_user_id: 1,
+      members: { create: { user_id: 1, role: "owner" } },
+    },
+    update: {},
+    select: { id: true },
+  });
   const cookies = success?.headers.getSetCookie() ?? [];
   expect(cookies).toHaveLength(2);
   for (const cookie of cookies) {

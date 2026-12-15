@@ -17,6 +17,7 @@ import { SessionService } from "./session.service.js";
 
 const EMAIL_LINK_TTL = 15 * 60_000;
 const EMAIL_LINK_COOLDOWN = 60_000;
+const PERSONAL_WORKSPACE_NAME = "Личное пространство";
 
 function profile(user: Pick<SessionUser, "username" | "email">): AuthSession {
   return {
@@ -117,6 +118,17 @@ export class AuthService {
       await tx.user.updateMany({
         where: { id: user.id, email_verified_at: null },
         data: { email_verified_at: now, updated_at: now },
+      });
+      await tx.workspace.upsert({
+        where: { personal_user_id: user.id },
+        create: {
+          name: PERSONAL_WORKSPACE_NAME,
+          created_by: user.id,
+          personal_user_id: user.id,
+          members: { create: { user_id: user.id, role: "owner" } },
+        },
+        update: {},
+        select: { id: true },
       });
 
       const credentials = await this.sessions.create(tx, user.id, now);

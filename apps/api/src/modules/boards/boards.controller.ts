@@ -3,69 +3,98 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   HttpCode,
   HttpStatus,
   Inject,
   Param,
-  ParseUUIDPipe,
+  Patch,
   Post,
   StandardSchemaValidationPipe,
   UseGuards,
 } from "@nestjs/common";
-import { ApiOkResponse } from "@nestjs/swagger";
+import { ApiNoContentResponse, ApiOkResponse } from "@nestjs/swagger";
+import { BOARD_EDIT_ROLES, BoardIdSchema } from "@tabula/contracts/common";
 import {
-  CreateBoardSchema,
-  type CreateBoard,
-  WorkspaceBoardTrashSchema,
+  BoardSchema,
+  UpdateBoardSchema,
+  type UpdateBoard,
 } from "@tabula/contracts/http/boards";
 
+import { toUserSummary } from "../../common/user-summary.js";
+import { AuthJsonGuard, AuthOriginGuard } from "../auth/auth-request.guard.js";
 import { CurrentUser } from "../auth/current-user.decorator.js";
-import { type SessionUser } from "../auth/session-request.js";
+import type { SessionUser } from "../auth/session-request.js";
 import { SessionGuard } from "../auth/session.guard.js";
-import { BoardsService } from "./boards.service.js";
+import {
+  BoardAccessGuard,
+  BoardRoles,
+  CurrentBoard,
+} from "./access/board-access.guard.js";
+import { type BoardAccess, BoardsService, toBoard } from "./boards.service.js";
 
-@Controller("workspaces/:workspaceId/boards")
-@UseGuards(SessionGuard)
+@Controller("boards")
 export class BoardsController {
-  constructor(@Inject(BoardsService) private readonly service: BoardsService) {}
+  constructor(@Inject(BoardsService) private readonly boards: BoardsService) {}
 
-  @Post()
-  createBoard(
-    @CurrentUser() user: SessionUser,
-    @Param("workspaceId", ParseUUIDPipe) workspaceId: string,
-    @Body({
-      schema: CreateBoardSchema,
-      pipes: [StandardSchemaValidationPipe],
-    })
-    body: CreateBoard,
-  ) {
-    return this.service.createBoard(body.name, user.id, workspaceId);
+  @Get(":boardId")
+  @UseGuards(SessionGuard, BoardAccessGuard)
+  @Header("Cache-Control", "no-store")
+  @ApiOkResponse({ standardSchema: BoardSchema })
+  get(@CurrentBoard() access: BoardAccess) {
+    return toBoard(access.board, access.role);
   }
 
-  @Get()
-  getWorkspaceBoards(
-    @CurrentUser() user: SessionUser,
-    @Param("workspaceId", ParseUUIDPipe) workspaceId: string,
+  @Patch(":boardId")
+  @UseGuards(AuthOriginGuard, AuthJsonGuard, SessionGuard, BoardAccessGuard)
+  @BoardRoles(BOARD_EDIT_ROLES)
+  @Header("Cache-Control", "no-store")
+  @ApiOkResponse({ standardSchema: BoardSchema })
+  rename(
+    @CurrentBoard() access: BoardAccess,
+    @Body({ schema: UpdateBoardSchema, pipes: [StandardSchemaValidationPipe] })
+    body: UpdateBoard,
   ) {
-    return this.service.getWorkspaceBoards(workspaceId, user.id);
-  }
-
-  @Get("trash")
-  @ApiOkResponse({ standardSchema: WorkspaceBoardTrashSchema })
-  getWorkspaceBoardTrash(
-    @CurrentUser() user: SessionUser,
-    @Param("workspaceId", ParseUUIDPipe) workspaceId: string,
-  ) {
-    return this.service.getWorkspaceBoardTrash(workspaceId, user.id);
+    return this.boards.rename(access, body.title);
   }
 
   @Delete(":boardId")
+  @UseGuards(AuthOriginGuard, SessionGuard, BoardAccessGuard)
+  @BoardRoles(["owner"])
   @HttpCode(HttpStatus.NO_CONTENT)
-  deleteBoard(
+  @ApiNoContentResponse()
+  async moveToTrash(@CurrentBoard() access: BoardAccess) {
+    await this.boards.moveToTrash(access);
+  }
+
+  @Delete(":boardId/permanent")
+  @UseGuards(AuthOriginGuard, SessionGuard)
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiNoContentResponse()
+  async deletePermanently(
     @CurrentUser() user: SessionUser,
-    @Param("workspaceId", ParseUUIDPipe) workspaceId: string,
-    @Param("boardId", ParseUUIDPipe) boardId: string,
+    @Param("boardId", {
+      schema: BoardIdSchema,
+      pipes: [StandardSchemaValidationPipe],
+    })
+    boardId: string,
   ) {
-    return this.service.deleteBoard(workspaceId, boardId, user.id);
+    await this.boards.deletePermanently(toUserSummary(user), boardId);
+  }
+
+  @Post(":boardId/restore")
+  @UseGuards(AuthOriginGuard, SessionGuard)
+  @Header("Cache-Control", "no-store")
+  @HttpCode(HttpStatus.OK)
+  @ApiOkResponse({ standardSchema: BoardSchema })
+  restoreFromTrash(
+    @CurrentUser() user: SessionUser,
+    @Param("boardId", {
+      schema: BoardIdSchema,
+      pipes: [StandardSchemaValidationPipe],
+    })
+    boardId: string,
+  ) {
+    return this.boards.restoreFromTrash(toUserSummary(user), boardId);
   }
 }

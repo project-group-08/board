@@ -1,0 +1,75 @@
+import {
+  BoardSchema,
+  CreateBoardSchema,
+  UpdateBoardSchema,
+} from "@tabula/contracts/http/boards";
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+
+const board = {
+  id: "0b8f2f6c-3f8e-4c41-9a5e-6a3f1c2d4e5f",
+  workspaceId: "7c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f",
+  title: "Мозговой штурм: онбординг",
+  role: "editor",
+  updatedAt: "2026-12-06T10:24:00.000Z",
+};
+
+describe("BoardSchema", () => {
+  it("принимает доску из ответа сервера", () => {
+    expect(BoardSchema.parse(board)).toEqual(board);
+  });
+
+  it("отбрасывает поля, которых старый клиент ещё не знает", () => {
+    expect(BoardSchema.parse({ ...board, linkAccess: "view" })).toEqual(board);
+  });
+
+  it("не принимает неизвестную роль", () => {
+    expect(BoardSchema.safeParse({ ...board, role: "admin" }).success).toBe(
+      false,
+    );
+  });
+
+  it("строит JSON Schema", () => {
+    expect(() => z.toJSONSchema(BoardSchema)).not.toThrow();
+  });
+});
+
+describe("CreateBoardSchema", () => {
+  it("принимает id от клиента и обрезает название", () => {
+    expect(CreateBoardSchema.parse({ id: board.id, title: " Ретро " })).toEqual(
+      {
+        id: board.id,
+        title: "Ретро",
+      },
+    );
+  });
+
+  it("не принимает доску без id от клиента", () => {
+    expect(CreateBoardSchema.safeParse({ title: "Ретро" }).success).toBe(false);
+  });
+
+  it("отбрасывает workspaceId из тела", () => {
+    expect(
+      CreateBoardSchema.parse({
+        id: board.id,
+        workspaceId: board.workspaceId,
+        title: "Ретро",
+      }),
+    ).toEqual({ id: board.id, title: "Ретро" });
+  });
+});
+
+describe("UpdateBoardSchema", () => {
+  it("обрезает пробелы в названии", () => {
+    expect(UpdateBoardSchema.parse({ title: "  Ретро  " })).toEqual({
+      title: "Ретро",
+    });
+  });
+
+  it.each([["   "], ["a".repeat(256)], [`до${String.fromCharCode(0)}ска`]])(
+    "не принимает название %#",
+    (title) => {
+      expect(UpdateBoardSchema.safeParse({ title }).success).toBe(false);
+    },
+  );
+});

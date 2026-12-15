@@ -28,11 +28,13 @@ const team = {
   id: "8aee5cc0-dedf-4ced-8f91-79c2fd3bbf34",
   name: "Проектная группа",
   memberCount: 8,
+  personal: false,
 };
 const design = {
   id: "97c64a2d-c26a-4f4a-9bcb-68f822dd1a45",
   name: "Команда дизайна",
   memberCount: 2,
+  personal: false,
 };
 const server = setupServer(
   http.get("*/api/workspaces", () =>

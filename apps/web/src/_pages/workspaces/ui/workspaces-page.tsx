@@ -106,7 +106,10 @@ export function WorkspacesScreen({
               if (workspaces.some(({ id }) => id === created.id))
                 return workspaces;
               // При создании API добавляет одного участника: владельца.
-              return [...workspaces, { ...created, memberCount: 1 }];
+              return [
+                ...workspaces,
+                { ...created, memberCount: 1, personal: false },
+              ];
             });
             setSelectedId(created.id);
             setCreateOpen(false);

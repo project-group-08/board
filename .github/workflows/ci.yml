@@ -31,6 +31,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm format:check
       - run: pnpm --filter @tabula/contracts build
+      - run: pnpm --filter @tabula/api exec prisma generate
       - run: pnpm lint
       - run: pnpm lint:fsd
       - run: pnpm check-types
