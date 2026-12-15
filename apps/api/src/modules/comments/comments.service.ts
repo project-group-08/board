@@ -1,0 +1,329 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from "@nestjs/common";
+import { canEditBoard } from "@tabula/contracts/common";
+import type {
+  CommentThread,
+  CreateCommentMessage,
+  CreateCommentThread,
+  UpdateCommentMessage,
+  UpdateCommentThread,
+} from "@tabula/contracts/http/comments";
+
+import { toUserSummary } from "../../common/user-summary.js";
+import { Prisma } from "../../generated/prisma/client.js";
+import { PrismaService } from "../../prisma/prisma.service.js";
+import type { BoardAccess } from "../boards/boards.service.js";
+import { BoardEventsService } from "../boards/events/board-events.service.js";
+
+const author = { select: { id: true, username: true } } as const;
+const threadInclude = {
+  creator: author,
+  messages: { orderBy: { created_at: "asc" }, include: { author } },
+} as const;
+
+type ThreadRecord = Prisma.CommentThreadGetPayload<{
+  include: typeof threadInclude;
+}>;
+
+@Injectable()
+export class CommentsService {
+  constructor(
+    @Inject(PrismaService) private readonly prisma: PrismaService,
+    @Inject(BoardEventsService) private readonly events: BoardEventsService,
+  ) {}
+
+  async list({ board }: BoardAccess): Promise<CommentThread[]> {
+    const threads = await this.prisma.commentThread.findMany({
+      where: { board_id: board.id },
+      orderBy: { created_at: "asc" },
+      include: threadInclude,
+    });
+    return threads.map(toThread);
+  }
+
+  async create(
+    { board, user }: BoardAccess,
+    body: CreateCommentThread,
+  ): Promise<CommentThread> {
+    const existing = await this.findThread(body.id);
+    if (existing) {
+      return this.sameBoard(existing, board.id);
+    }
+
+    try {
+      const thread = await this.prisma.commentThread.create({
+        data: {
+          id: body.id,
+          board_id: board.id,
+          element_id: body.anchor.elementId,
+          dx: body.anchor.dx,
+          dy: body.anchor.dy,
+          x: body.anchor.x,
+          y: body.anchor.y,
+          created_by: user.id,
+          messages: {
+            create: {
+              id: body.messageId,
+              author_id: user.id,
+              text: body.text,
+            },
+          },
+        },
+        include: threadInclude,
+      });
+      return this.publish(thread);
+    } catch (error) {
+      const raced =
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === "P2002"
+          ? await this.findThread(body.id)
+          : null;
+      if (!raced) {
+        throw error;
+      }
+      return this.sameBoard(raced, board.id);
+    }
+  }
+
+  async update(
+    { board, user, role }: BoardAccess,
+    threadId: string,
+    body: UpdateCommentThread,
+  ): Promise<CommentThread> {
+    const thread = await this.requireThread(board.id, threadId);
+
+    if (!canEditBoard(role) && thread.created_by !== user.id) {
+      throw new ForbiddenException("Можно менять только свою ветку");
+    }
+
+    const { resolved, anchor } = body;
+    const resolvedChanged =
+      resolved !== undefined && (thread.resolved_at !== null) !== resolved;
+    const anchorChanged =
+      anchor !== undefined &&
+      (anchor.elementId !== thread.element_id ||
+        anchor.dx !== thread.dx ||
+        anchor.dy !== thread.dy ||
+        anchor.x !== thread.x ||
+        anchor.y !== thread.y);
+
+    if (!resolvedChanged && !anchorChanged) {
+      return toThread(thread);
+    }
+
+    const updated = await this.prisma.commentThread.update({
+      where: { id: thread.id },
+      data: {
+        ...(resolvedChanged &&
+          (resolved
+            ? {
+                resolved_at: new Date(),
+                resolved_by: user.id,
+              }
+            : {
+                resolved_at: null,
+                resolved_by: null,
+              })),
+        ...(anchorChanged && {
+          element_id: anchor.elementId,
+          dx: anchor.dx,
+          dy: anchor.dy,
+          x: anchor.x,
+          y: anchor.y,
+        }),
+      },
+      include: threadInclude,
+    });
+
+    return this.publish(updated);
+  }
+
+  async deleteThread({ board, user }: BoardAccess, threadId: string) {
+    const thread = await this.findThread(threadId);
+
+    if (!thread || thread.board_id !== board.id) {
+      return;
+    }
+    if (thread.created_by !== user.id) {
+      throw new ForbiddenException("Удалить можно только свою ветку");
+    }
+
+    const { count } = await this.prisma.commentThread.deleteMany({
+      where: { id: thread.id },
+    });
+
+    if (count > 0) {
+      this.events.emit(board.id, "comment:deleted", {
+        boardId: board.id,
+        threadId: thread.id,
+      });
+    }
+  }
+
+  async reply(
+    { board, user }: BoardAccess,
+    threadId: string,
+    body: CreateCommentMessage,
+  ): Promise<CommentThread> {
+    const thread = await this.requireThread(board.id, threadId);
+    if (hasMessage(thread, body.id)) {
+      return toThread(thread);
+    }
+
+    if (body.replyToId !== undefined && !hasMessage(thread, body.replyToId)) {
+      throw new BadRequestException(
+        "Ответить можно только на сообщение этой ветки",
+      );
+    }
+
+    try {
+      await this.prisma.commentMessage.create({
+        data: {
+          id: body.id,
+          thread_id: thread.id,
+          author_id: user.id,
+          text: body.text,
+          reply_to_id: body.replyToId ?? null,
+        },
+      });
+    } catch (error) {
+      if (
+        !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+        error.code !== "P2002"
+      ) {
+        throw error;
+      }
+
+      const current = await this.requireThread(board.id, threadId);
+      if (hasMessage(current, body.id)) {
+        return toThread(current);
+      }
+      throw new ConflictException("Сообщение с таким id уже есть");
+    }
+    return this.publish(await this.requireThread(board.id, threadId));
+  }
+
+  async editMessage(
+    { board, user }: BoardAccess,
+    threadId: string,
+    messageId: string,
+    body: UpdateCommentMessage,
+  ): Promise<CommentThread> {
+    const thread = await this.requireThread(board.id, threadId);
+    const message = ownMessage(thread, messageId, user.id);
+
+    if (message.text === body.text) {
+      return toThread(thread);
+    }
+
+    await this.prisma.commentMessage.update({
+      where: { id: message.id },
+      data: {
+        text: body.text,
+        edited_at: new Date(),
+      },
+    });
+    return this.publish(await this.requireThread(board.id, threadId));
+  }
+
+  async deleteMessage(
+    { board, user }: BoardAccess,
+    threadId: string,
+    messageId: string,
+  ): Promise<CommentThread> {
+    const thread = await this.requireThread(board.id, threadId);
+    if (!hasMessage(thread, messageId)) {
+      return toThread(thread);
+    }
+
+    const message = ownMessage(thread, messageId, user.id);
+    if (thread.messages[0]?.id === message.id) {
+      throw new BadRequestException(
+        "Первое сообщение удаляется вместе с веткой",
+      );
+    }
+
+    await this.prisma.commentMessage.deleteMany({
+      where: { id: message.id, thread_id: thread.id },
+    });
+
+    return this.publish(await this.requireThread(board.id, threadId));
+  }
+
+  private findThread(threadId: string): Promise<ThreadRecord | null> {
+    return this.prisma.commentThread.findUnique({
+      where: { id: threadId },
+      include: threadInclude,
+    });
+  }
+
+  private async requireThread(boardId: string, threadId: string) {
+    const thread = await this.findThread(threadId);
+    if (!thread || thread.board_id !== boardId) {
+      throw new NotFoundException("Ветка не найдена");
+    }
+    return thread;
+  }
+
+  private sameBoard(thread: ThreadRecord, boardId: string) {
+    if (thread.board_id !== boardId) {
+      throw new ConflictException("Ветка с таким id уже есть");
+    }
+    return toThread(thread);
+  }
+
+  private publish(record: ThreadRecord) {
+    const thread = toThread(record);
+    this.events.emit(record.board_id, "comment:changed", {
+      boardId: record.board_id,
+      thread,
+    });
+    return thread;
+  }
+}
+
+function hasMessage(thread: ThreadRecord, messageId: string) {
+  return thread.messages.some(({ id }) => id === messageId);
+}
+
+function ownMessage(thread: ThreadRecord, messageId: string, userId: number) {
+  const message = thread.messages.find(({ id }) => id === messageId);
+  if (!message) {
+    throw new NotFoundException("Сообщение не найдено");
+  }
+  if (message.author.id !== userId) {
+    throw new ForbiddenException("Менять можно только свои сообщения");
+  }
+  return message;
+}
+
+function toThread(record: ThreadRecord): CommentThread {
+  return {
+    id: record.id,
+    boardId: record.board_id,
+    anchor: {
+      elementId: record.element_id,
+      dx: record.dx,
+      dy: record.dy,
+      x: record.x,
+      y: record.y,
+    },
+    createdBy: toUserSummary(record.creator),
+    resolved: record.resolved_at !== null,
+    createdAt: record.created_at.toISOString(),
+    messages: record.messages.map((message) => ({
+      id: message.id,
+      author: toUserSummary(message.author),
+      text: message.text,
+      createdAt: message.created_at.toISOString(),
+      replyToId: message.reply_to_id,
+      editedAt: message.edited_at?.toISOString() ?? null,
+    })),
+  };
+}
