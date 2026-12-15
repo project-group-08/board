@@ -2,7 +2,6 @@
 
 import { useTheme } from "next-themes";
 import Image from "next/image";
-import { useEffect, useState } from "react";
 
 interface ThemeImageProps {
   src: string;
@@ -21,13 +20,9 @@ const ThemeImage = ({
   width,
   priority,
 }: ThemeImageProps) => {
-  const { theme } = useTheme();
-  const [mounted, setMounted] = useState(false);
-  const currentTheme = mounted ? theme : "light";
+  const { resolvedTheme } = useTheme();
+  const currentTheme = resolvedTheme === "dark" ? "dark" : "light";
 
-  useEffect(() => {
-    setMounted(true);
-  }, []);
   return (
     <Image
       src={
