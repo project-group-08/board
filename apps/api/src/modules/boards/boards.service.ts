@@ -7,6 +7,7 @@ import {
 } from "@nestjs/common";
 import {
   BOARD_LIST_PAGE_SIZE,
+  BOARD_TITLE_MAX_LENGTH,
   type BoardRole,
   type UserSummary,
 } from "@tabula/contracts/common";
@@ -15,6 +16,7 @@ import type {
   BoardListItem,
   BoardListPage,
   BoardListQuery,
+  CopyBoard,
   CreateBoard,
   WorkspaceBoardTrash,
 } from "@tabula/contracts/http/boards";
@@ -22,7 +24,10 @@ import type {
 import { toUserSummary } from "../../common/user-summary.js";
 import { Prisma } from "../../generated/prisma/client.js";
 import { PrismaService } from "../../prisma/prisma.service.js";
+import { BoardAccessNotifier } from "./access/board-access.notifier.js";
 import { BoardAccessPolicy } from "./access/board-access.policy.js";
+import { BoardEventsService } from "./events/board-events.service.js";
+import { BoardDocumentStore } from "./sync/board-document.store.js";
 
 const boardSelect = {
   id: true,
@@ -55,6 +60,9 @@ export class BoardsService {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(BoardAccessPolicy) private readonly policy: BoardAccessPolicy,
+    @Inject(BoardEventsService) private readonly events: BoardEventsService,
+    @Inject(BoardDocumentStore) private readonly store: BoardDocumentStore,
+    @Inject(BoardAccessNotifier) private readonly notifier: BoardAccessNotifier,
   ) {}
 
   async getAccess(user: UserSummary, boardId: string): Promise<BoardAccess> {
@@ -79,6 +87,19 @@ export class BoardsService {
     body: CreateBoard,
   ): Promise<Board> {
     return this.insertBoard(user, workspaceId, body);
+  }
+
+  // Копия берёт сохранённый документ: каждая правка пишется в базу до рассылки, так что
+  // в нём уже всё, что видят участники. Комментарии и версии не копируем.
+  // TODO(решение): картинки копии ссылаются на файлы исходной доски; кто видит копию,
+  // но не исходник, их не откроет. Копировать файлы или открывать их по ссылке из копии?
+  copy({ user, board }: BoardAccess, body: CopyBoard): Promise<Board> {
+    return this.insertBoard(
+      user,
+      board.workspace_id,
+      { id: body.id, title: body.title ?? copyTitle(board.title) },
+      async () => (await this.store.load(board.id)).state,
+    );
   }
 
   async list(
@@ -137,6 +158,10 @@ export class BoardsService {
       data: { title },
       select: boardSelect,
     });
+    this.events.emit(board.id, "board:meta-changed", {
+      boardId: board.id,
+      title: updated.title,
+    });
     return toBoard(updated, role);
   }
 
@@ -147,6 +172,7 @@ export class BoardsService {
       data: { deleted_at: new Date(), deleted_by: user.id },
       select: { id: true },
     });
+    await this.notifier.boardDeleted(board.id);
   }
 
   // Повтор восстановления отвечает той же доской. Чужие и несуществующие доски не
@@ -228,6 +254,7 @@ export class BoardsService {
     });
 
     if (count > 0) {
+      await this.notifier.boardDeleted(boardId);
       return;
     }
 
@@ -241,10 +268,12 @@ export class BoardsService {
     throw boardNotFound();
   }
 
+  // Документ читаем, только когда доски с этим id ещё нет: повтор запроса его не грузит.
   private async insertBoard(
     user: UserSummary,
     workspaceId: string,
     body: CreateBoard,
+    loadSnapshot?: () => Promise<Uint8Array | null>,
   ): Promise<Board> {
     const canCreate = await this.policy.canCreate(user.id, workspaceId);
     if (canCreate === null) {
@@ -261,6 +290,7 @@ export class BoardsService {
       return this.resolveRepeatedCreate(user, workspaceId, existing);
     }
 
+    const snapshot = loadSnapshot ? await loadSnapshot() : null;
     try {
       const board = await this.prisma.board.create({
         data: {
@@ -268,6 +298,7 @@ export class BoardsService {
           workspace_id: workspaceId,
           title: body.title,
           created_by: user.id,
+          ...(snapshot ? { snapshot: new Uint8Array(snapshot) } : {}),
         },
         select: boardWithTrashSelect,
       });
@@ -397,6 +428,13 @@ function workspaceNotFound() {
 
 function notInTrash() {
   return new ConflictException("Сначала переместите доску в корзину");
+}
+
+const COPY_SUFFIX = " (копия)";
+
+export function copyTitle(title: string) {
+  const max = BOARD_TITLE_MAX_LENGTH - COPY_SUFFIX.length;
+  return `${title.length > max ? title.slice(0, max).trimEnd() : title}${COPY_SUFFIX}`;
 }
 
 export function toBoard(board: BoardRecord, role: BoardRole): Board {

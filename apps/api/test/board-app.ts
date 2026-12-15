@@ -3,11 +3,18 @@ import { randomBytes } from "node:crypto";
 
 import { Test } from "@nestjs/testing";
 import { vi } from "vitest";
+import * as Y from "yjs";
 
 import { AppModule } from "../src/app.module.js";
 import { Prisma } from "../src/generated/prisma/client.js";
 import { AuthEmailQueue } from "../src/modules/auth/auth-email.queue.js";
 import { hashAuthToken } from "../src/modules/auth/auth-token.js";
+import {
+  BoardDocumentStore,
+  type StoredBoardDocument,
+  type StoredVersionSnapshot,
+  type VersionEditor,
+} from "../src/modules/boards/sync/board-document.store.js";
 import { PrismaService } from "../src/prisma/prisma.service.js";
 
 export const appOrigin = "https://tabula.example.test";
@@ -42,6 +49,7 @@ type BoardRow = {
   updated_at: Date;
   deleted_at: Date | null;
   deleted_by: number | null;
+  snapshot: Uint8Array | null;
 };
 
 // Подмножество условий Prisma, которое строит BoardsService для списка и корзины.
@@ -150,6 +158,7 @@ export function mockDatabase(
         updated_at: new Date("2026-12-06T10:24:00.000Z"),
         deleted_at: null,
         deleted_by: null,
+        snapshot: null,
       },
     ],
   ]);
@@ -163,7 +172,9 @@ export function mockDatabase(
   const createBoard = ({
     data,
   }: {
-    data: Pick<BoardRow, "id" | "workspace_id" | "title" | "created_by">;
+    data: Pick<BoardRow, "id" | "workspace_id" | "title" | "created_by"> & {
+      snapshot?: Uint8Array;
+    };
   }) => {
     if (boards.has(data.id)) {
       return Promise.reject(uniqueViolation());
@@ -174,6 +185,7 @@ export function mockDatabase(
       updated_at: new Date("2026-12-07T12:00:00.000Z"),
       deleted_at: null,
       deleted_by: null,
+      snapshot: data.snapshot ?? null,
     };
     boards.set(row.id, row);
     return Promise.resolve(row);
@@ -215,14 +227,22 @@ export function mockDatabase(
     boards.set(row.id, row);
     return Promise.resolve(row);
   };
+  // id сессии совпадает с id пользователя: у каждого в тестах одна сессия.
+  const revokedSessions = new Set<bigint>();
   const findSession = ({
     where,
   }: {
     where: { access_token_hash: Uint8Array };
   }) => {
     const id = guestHash.equals(where.access_token_hash) ? guestId : userId;
-    return Promise.resolve({ user: userRecord(id) });
+    return Promise.resolve(
+      revokedSessions.has(BigInt(id))
+        ? null
+        : { id: BigInt(id), user: userRecord(id) },
+    );
   };
+  const findActiveSession = ({ where }: { where: { id: bigint } }) =>
+    Promise.resolve(revokedSessions.has(where.id) ? null : { id: where.id });
 
   const deleteBoards = ({
     where,
@@ -235,6 +255,7 @@ export function mockDatabase(
     return Promise.resolve({ count: 1 });
   };
   const client = {
+    revokedSessions,
     boards,
     members,
     boardMembers,
@@ -254,6 +275,7 @@ export function mockDatabase(
     },
     session: {
       findUnique: vi.fn<typeof findSession>(findSession),
+      findFirst: vi.fn<typeof findActiveSession>(findActiveSession),
     },
   };
   return {
@@ -270,14 +292,109 @@ function uniqueViolation() {
   });
 }
 
-export async function setupBoardApp(database: ReturnType<typeof mockDatabase>) {
+// Журнал и снимок в памяти: проверяем порядок «сохранить, потом разослать» без базы.
+export class InMemoryBoardDocumentStore extends BoardDocumentStore {
+  snapshot: Uint8Array | null = null;
+  journal: Uint8Array[] = [];
+  compactions = 0;
+  failAppend = false;
+  // Новые в конце; listVersions отдаёт их от новых к старым.
+  versions: (StoredVersionSnapshot & { editors: VersionEditor[] })[] = [];
+
+  load(): Promise<StoredBoardDocument> {
+    const parts = [this.snapshot, ...this.journal].filter(
+      (part): part is Uint8Array => part !== null,
+    );
+    return Promise.resolve({
+      state: parts.length > 0 ? Y.mergeUpdates(parts) : null,
+      journalLength: this.journal.length,
+      lastVersionAt: this.versions.at(-1)?.createdAt ?? null,
+    });
+  }
+
+  appendUpdate(_: string, update: Uint8Array) {
+    if (this.failAppend) {
+      return Promise.reject(new Error("База недоступна"));
+    }
+    this.journal.push(update);
+    return Promise.resolve();
+  }
+
+  compactJournal() {
+    this.compactions += 1;
+    if (this.journal.length > 0) {
+      this.snapshot = Y.mergeUpdates(
+        [this.snapshot, ...this.journal].filter(
+          (part): part is Uint8Array => part !== null,
+        ),
+      );
+      this.journal = [];
+    }
+    return Promise.resolve();
+  }
+
+  saveVersion(
+    _: string,
+    snapshot: Uint8Array,
+    editors: readonly VersionEditor[],
+    notAfter?: Date,
+  ) {
+    const last = this.versions.at(-1);
+    if (notAfter && last && last.createdAt > notAfter) {
+      return Promise.resolve(false);
+    }
+    const author = editors[0];
+    this.versions.push({
+      id: crypto.randomUUID(),
+      createdAt: new Date(),
+      author: author ? userRecord(author.userId) : null,
+      editors: [...editors],
+      snapshot,
+    });
+    return Promise.resolve(true);
+  }
+
+  listVersions(_: string, cursor: string | undefined, limit: number) {
+    const newest = [...this.versions].reverse();
+    const start = cursor
+      ? newest.findIndex((version) => version.id === cursor) + 1
+      : 0;
+    return Promise.resolve(
+      newest
+        .slice(start, start + limit)
+        .map(({ id, createdAt, author, editors }) => ({
+          id,
+          createdAt,
+          author,
+          editors: editors.map(({ userId }) => userRecord(userId)),
+        })),
+    );
+  }
+
+  loadVersion(_: string, versionId: string) {
+    return Promise.resolve(
+      this.versions.find((version) => version.id === versionId) ?? null,
+    );
+  }
+}
+
+// redisUrl включает рассылку между инстансами; без него Redis явно выключен, чтобы
+// REDIS_URL из локального .env не попал в тесты.
+export async function setupBoardApp(
+  database: ReturnType<typeof mockDatabase>,
+  documents: BoardDocumentStore = new InMemoryBoardDocumentStore(),
+  redisUrl = "",
+) {
   vi.stubEnv("APP_URL", appOrigin);
+  vi.stubEnv("REDIS_URL", redisUrl);
 
   const module = await Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(PrismaService)
     .useValue(database)
     .overrideProvider(AuthEmailQueue)
     .useValue({ enqueue: vi.fn<AuthEmailQueue["enqueue"]>() })
+    .overrideProvider(BoardDocumentStore)
+    .useValue(documents)
     .compile();
   const app = module.createNestApplication({ logger: false });
   app.setGlobalPrefix("api");
