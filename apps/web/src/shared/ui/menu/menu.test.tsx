@@ -81,6 +81,7 @@ describe("Menu", () => {
     );
     const trigger = screen.getByRole("button", { name: "Меню" });
     await user.click(trigger);
+    await screen.findByRole("menu");
     await user.click(screen.getByRole("button", { name: "Снаружи" }));
     expect(outside).toHaveBeenCalledOnce();
     expect(trigger).toHaveAttribute("aria-expanded", "false");
