@@ -52,16 +52,16 @@ export async function verifyEmailLink(body: VerifyEmailLink) {
   if (!VerifyEmailLinkSchema.safeParse(body).success) {
     throw new AuthRequestError(400, "Некорректная ссылка");
   }
-  return AuthSessionSchema.parse(
-    await (
-      await request("/api/auth/email-link/verify", { method: "POST", body })
-    ).json(),
-  );
+  const response = await request("/api/auth/email-link/verify", {
+    method: "POST",
+    body,
+  });
+  return AuthSessionSchema.parse(await response.json());
 }
 
 let refreshInFlight: Promise<void> | undefined;
 
-async function refreshSession() {
+export async function refreshSession() {
   if (!refreshInFlight) {
     const refresh = async () => {
       // Другая вкладка могла обновить cookie, пока эта ждала блокировку.
@@ -100,9 +100,8 @@ export async function requestWithSession(
 }
 
 export async function readAuthSession() {
-  return AuthSessionSchema.parse(
-    await (await requestWithSession("/api/auth/session")).json(),
-  );
+  const response = await requestWithSession("/api/auth/session");
+  return AuthSessionSchema.parse(await response.json());
 }
 
 export function authSessionQueryOptions() {
@@ -118,9 +117,9 @@ export function authSessionQueryOptions() {
 }
 
 export async function updateAuthProfile(body: UpdateAuthProfile) {
-  return AuthSessionSchema.parse(
-    await (
-      await requestWithSession("/api/auth/profile", { method: "PATCH", body })
-    ).json(),
-  );
+  const response = await requestWithSession("/api/auth/profile", {
+    method: "PATCH",
+    body,
+  });
+  return AuthSessionSchema.parse(await response.json());
 }
