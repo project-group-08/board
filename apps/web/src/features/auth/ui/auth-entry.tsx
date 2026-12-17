@@ -17,7 +17,7 @@ import { twMerge } from "tailwind-merge";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 
-import { authSearchParam, routes, type AuthMode } from "@/shared/routes";
+import { routes, type AuthMode } from "@/shared/routes";
 import { buttonVariants, type ButtonProps } from "@/shared/ui/button";
 import { IconTile } from "@/shared/ui/icon-tile";
 
@@ -37,13 +37,13 @@ const formTitles = { login: "Вход", register: "Регистрация" } sat
 const OpenAuthContext = createContext<((mode: AuthMode) => void) | null>(null);
 
 function OpenAuthFromUrl({ onOpen }: { onOpen: (mode: AuthMode) => void }) {
-  const mode = useSearchParams()?.get(authSearchParam);
+  const mode = useSearchParams()?.get("auth");
 
   useEffect(() => {
     if (mode !== "login" && mode !== "register") return;
 
     const url = new URL(window.location.href);
-    url.searchParams.delete(authSearchParam);
+    url.searchParams.delete("auth");
     window.history.replaceState(null, "", url);
     onOpen(mode);
   }, [mode, onOpen]);

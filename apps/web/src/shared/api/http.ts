@@ -33,7 +33,6 @@ export async function apiFetch(path: string, init: RequestInit = {}) {
     try {
       await refreshSession();
     } catch {
-      // Обновить сессию не вышло: для вызывающего это тот же 401, а не сбой.
       throw error;
     }
     return send(path, init);

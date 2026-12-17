@@ -5,19 +5,16 @@ export const workspaceSections = [
   "trash",
 ] as const;
 
+export type AuthMode = "login" | "register";
 export type WorkspaceSection = (typeof workspaceSections)[number];
 
-export type AuthMode = "login" | "register";
-
-export const authSearchParam = "auth";
-
 class Routes {
-  readonly home = "/";
+  readonly root = "/";
   readonly authConfirm = "/auth/confirm";
   readonly workspaces = "/w";
 
   auth(mode: AuthMode) {
-    return `${this.home}?${authSearchParam}=${mode}`;
+    return `${this.root}?auth=${mode}`;
   }
 
   workspace(workspaceId: string, section: WorkspaceSection = "boards") {

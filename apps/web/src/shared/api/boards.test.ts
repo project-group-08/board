@@ -1,5 +1,4 @@
 // @vitest-environment node
-// В jsdom FormData с файлом не доходит до fetch Node целым: проверяем в среде Node.
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
 import {

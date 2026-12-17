@@ -16,8 +16,6 @@ import {
 import { ApiRequestError, apiFetch, jsonBody, sessionFetch } from "./http";
 import { workspaceKeys } from "./workspaces";
 
-// Ключи кэша одной доски. Снимок версии не вложен в ключ списка версий: список
-// перечитываем на каждую новую версию, а снимок по id не меняется никогда.
 export const boardKeys = {
   all: (boardId: string) => ["boards", boardId] as const,
   detail: (boardId: string) => ["boards", boardId, "detail"] as const,
