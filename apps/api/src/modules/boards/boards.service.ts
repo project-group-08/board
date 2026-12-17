@@ -140,22 +140,23 @@ export class BoardsService {
         data: { title },
         select: boardSelect,
       })
-      .catch((error: unknown) => {
-        throw error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === "P2025"
-          ? boardNotFound()
-          : error;
-      });
+      .catch(rethrowMissingBoard);
     return toBoard(updated, role);
   }
 
   // Удаление мягкое: доска уходит в корзину, документ, версии и файлы остаются.
   async moveToTrash({ user, board }: BoardAccess) {
-    await this.prisma.board.update({
-      where: { id: board.id },
-      data: { deleted_at: new Date(), deleted_by: user.id },
-      select: { id: true },
-    });
+    await this.prisma.board
+      .update({
+        where: {
+          id: board.id,
+          workspace_id: board.workspace_id,
+          deleted_at: null,
+        },
+        data: { deleted_at: new Date(), deleted_by: user.id },
+        select: { id: true },
+      })
+      .catch(rethrowMissingBoard);
   }
 
   // Повтор восстановления отвечает той же доской. Чужие и несуществующие доски не
@@ -170,11 +171,13 @@ export class BoardsService {
       return toBoard(board, "owner");
     }
 
-    const restored = await this.prisma.board.update({
-      where: { id: board.id },
-      data: { deleted_at: null, deleted_by: null },
-      select: boardSelect,
-    });
+    const restored = await this.prisma.board
+      .update({
+        where: { id: board.id },
+        data: { deleted_at: null, deleted_by: null },
+        select: boardSelect,
+      })
+      .catch(rethrowMissingBoard);
     return toBoard(restored, "owner");
   }
 
@@ -384,6 +387,13 @@ function likeLiteral(text: string) {
 
 function boardNotFound() {
   return new NotFoundException("Доска не найдена");
+}
+
+function rethrowMissingBoard(error: unknown): never {
+  throw error instanceof Prisma.PrismaClientKnownRequestError &&
+    error.code === "P2025"
+    ? boardNotFound()
+    : error;
 }
 
 function workspaceNotFound() {

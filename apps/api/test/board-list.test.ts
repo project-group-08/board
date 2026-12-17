@@ -332,6 +332,61 @@ it("не даёт наблюдателю и постороннему удали�
   ).toBe(404);
 });
 
+it("не перезаписывает удаление, если доску убрали в корзину посреди запроса", async () => {
+  const database = mockDatabase();
+  app = await setupBoardApp(database);
+  const update = database.board.update.getMockImplementation()!;
+  const earlier = new Date("2026-12-06T09:00:00.000Z");
+  database.board.update.mockImplementationOnce((args) => {
+    database.boards.set(boardId, {
+      ...database.boards.get(boardId)!,
+      deleted_at: earlier,
+      deleted_by: guestId,
+    });
+    return update(args);
+  });
+
+  const response = await request(`${boardsPath}/${boardId}`, {
+    method: "DELETE",
+  });
+
+  expect(response.status).toBe(404);
+  expect(database.boards.get(boardId)).toMatchObject({
+    deleted_at: earlier,
+    deleted_by: guestId,
+  });
+});
+
+it("отвечает 404 на восстановление доски, удалённой навсегда посреди запроса", async () => {
+  const database = mockDatabase();
+  app = await setupBoardApp(database);
+  await request(`/boards/${boardId}`, { method: "DELETE" });
+  const update = database.board.update.getMockImplementation()!;
+  database.board.update.mockImplementationOnce((args) => {
+    database.boards.delete(boardId);
+    return update(args);
+  });
+
+  const response = await request(`/boards/${boardId}/restore`, {
+    method: "POST",
+  });
+
+  expect(response.status).toBe(404);
+});
+
+it("не удаляет доску через маршрут пространства без допустимого Origin", async () => {
+  const database = mockDatabase();
+  app = await setupBoardApp(database);
+
+  const response = await fetch(`${app.url}${boardsPath}/${boardId}`, {
+    method: "DELETE",
+    headers: { Cookie: sessionCookie },
+  });
+
+  expect(response.status).toBe(403);
+  expect(database.boards.get(boardId)?.deleted_at).toBeNull();
+});
+
 it("удаляет доску из корзины навсегда", async () => {
   const database = mockDatabase();
   app = await setupBoardApp(database);
