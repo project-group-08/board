@@ -3,12 +3,15 @@ import { useEffect } from "react";
 export function useDismiss(
   active: boolean,
   onDismiss: () => void,
-  keep: string,
+  keepAttribute: string,
 ) {
   useEffect(() => {
     if (!active) return;
     const onPointerDown = (event: PointerEvent) => {
-      if (event.target instanceof Element && event.target.closest(`[${keep}]`))
+      if (
+        event.target instanceof Element &&
+        event.target.closest(`[${keepAttribute}]`)
+      )
         return;
       onDismiss();
     };
@@ -21,5 +24,5 @@ export function useDismiss(
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [active, onDismiss, keep]);
+  }, [active, onDismiss, keepAttribute]);
 }
