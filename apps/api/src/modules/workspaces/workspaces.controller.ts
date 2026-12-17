@@ -216,6 +216,7 @@ export class WorkspacesController {
   }
 
   @Delete(":workspaceId/boards/:boardId")
+  @UseGuards(AuthOriginGuard)
   @HttpCode(HttpStatus.NO_CONTENT)
   deleteBoard(
     @CurrentUser() user: SessionUser,
