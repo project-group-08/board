@@ -21,10 +21,13 @@ function readVarUint(cursor: Cursor) {
     const byte = cursor.bytes[cursor.position++] ?? 0;
     value += (byte & 0x7f) * multiplier;
     if (byte < 0x80) {
-      return value;
+      if (Number.isSafeInteger(value)) {
+        return value;
+      }
+      break;
     }
     multiplier *= 128;
-    if (value > Number.MAX_SAFE_INTEGER) {
+    if (multiplier > Number.MAX_SAFE_INTEGER) {
       break;
     }
   }

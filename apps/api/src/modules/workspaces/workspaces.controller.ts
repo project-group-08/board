@@ -8,6 +8,7 @@ import {
   Delete,
   Get,
   Header,
+  Headers,
   HttpCode,
   HttpStatus,
   Inject,
@@ -119,7 +120,7 @@ export class WorkspacesController {
   @ApiOkResponse({ standardSchema: WorkspaceLogoSchema })
   uploadLogo(
     @CurrentUser() user: SessionUser,
-    @Param("workspaceId", ParseUUIDPipe) workspaceId: string,
+    @Param("workspaceId") workspaceId: string,
     @UploadedFile() file: UploadedFileData | undefined,
   ) {
     if (!file) {
@@ -143,6 +144,7 @@ export class WorkspacesController {
     @CurrentUser() user: SessionUser,
     @Param("workspaceId", ParseUUIDPipe) workspaceId: string,
     @Param("logoId", ParseUUIDPipe) logoId: string,
+    @Headers("if-none-match") ifNoneMatch: string | undefined,
     @Res({ passthrough: true }) response: ServerResponse,
   ) {
     const logo = await this.workspaces.readLogo(workspaceId, logoId, user.id);
@@ -151,7 +153,13 @@ export class WorkspacesController {
       "Content-Security-Policy",
       "default-src 'none'; sandbox",
     );
-    response.setHeader("Cache-Control", "private, max-age=31536000, immutable");
+    response.setHeader("Cache-Control", "private, no-cache");
+    response.setHeader("ETag", `"${logoId}"`);
+    if (ifNoneMatch === `"${logoId}"`) {
+      logo.stream.destroy();
+      response.statusCode = HttpStatus.NOT_MODIFIED;
+      return;
+    }
     return new StreamableFile(logo.stream, {
       type: logo.mime,
       length: logo.size,
@@ -214,6 +222,6 @@ export class WorkspacesController {
     @Param("workspaceId", ParseUUIDPipe) workspaceId: string,
     @Param("boardId", ParseUUIDPipe) boardId: string,
   ) {
-    return this.boards.deleteBoard(workspaceId, boardId, user.id);
+    return this.boards.deleteBoard(workspaceId, boardId, toUserSummary(user));
   }
 }

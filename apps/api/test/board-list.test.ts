@@ -111,6 +111,30 @@ it("ищет доски по названию без учёта регистра
   ]);
 });
 
+it("ищет %, _ и обратную косую черту буквально", async () => {
+  const database = mockDatabase();
+  addBoard(database, "50% готово", ownerId);
+  addBoard(database, "500 задач", ownerId);
+  addBoard(database, "план_б", ownerId);
+  addBoard(database, "план-б", ownerId);
+  addBoard(database, "a\\b", ownerId);
+  app = await setupBoardApp(database);
+
+  expect(await listTitles(`q=${encodeURIComponent("50%")}`)).toEqual([
+    "50% готово",
+  ]);
+  expect(await listTitles(`q=${encodeURIComponent("план_б")}`)).toEqual([
+    "план_б",
+  ]);
+  expect(await listTitles(`q=${encodeURIComponent("a\\b")}`)).toEqual(["a\\b"]);
+});
+
+it("отклоняет поиск с нулевым байтом", async () => {
+  app = await setupBoardApp(mockDatabase());
+
+  expect((await request(`${boardsPath}?q=%00`)).status).toBe(400);
+});
+
 it("отдаёт автора доски и роль пользователя на ней", async () => {
   app = await setupBoardApp(mockDatabase());
 
@@ -265,6 +289,52 @@ it("не даёт удалить доску не владельцу и восс�
   ).toBe(404);
 });
 
+it("переносит доску в корзину через маршрут пространства по роли на доске", async () => {
+  const database = mockDatabase(ownerId, "editor");
+  const own = addBoard(database, "Доска Кати", guestId);
+  app = await setupBoardApp(database);
+
+  const remove = (id: string, cookie = guestCookie, workspace = workspaceId) =>
+    request(`/workspaces/${workspace}/boards/${id}`, {
+      method: "DELETE",
+      cookie,
+    });
+
+  expect((await remove(boardId)).status).toBe(403);
+  expect((await remove(own, guestCookie, randomUUID())).status).toBe(404);
+  expect((await remove(own)).status).toBe(204);
+  expect(database.boards.get(own)).toMatchObject({
+    deleted_at: expect.any(Date),
+    deleted_by: guestId,
+  });
+  expect((await remove(own)).status).toBe(404);
+  expect((await remove(boardId, sessionCookie)).status).toBe(204);
+});
+
+it("не даёт наблюдателю и постороннему удалить доску через маршрут пространства", async () => {
+  const viewer = mockDatabase(ownerId, "viewer");
+  app = await setupBoardApp(viewer);
+  expect(
+    (
+      await request(`${boardsPath}/${boardId}`, {
+        method: "DELETE",
+        cookie: guestCookie,
+      })
+    ).status,
+  ).toBe(403);
+  await app.close();
+
+  app = await setupBoardApp(mockDatabase(ownerId));
+  expect(
+    (
+      await request(`${boardsPath}/${boardId}`, {
+        method: "DELETE",
+        cookie: guestCookie,
+      })
+    ).status,
+  ).toBe(404);
+});
+
 it("удаляет доску из корзины навсегда и отвязывает её файлы", async () => {
   const database = mockDatabase();
   database.assets.set("3f2a1b0c-9d8e-4f7a-8b6c-5d4e3f2a1b0c", {
@@ -392,4 +462,35 @@ it("копирует под заданным названием и обреза�
   const { title } = BoardSchema.parse(await long.json());
   expect(title).toHaveLength(255);
   expect(title.endsWith(" (копия)")).toBe(true);
+});
+
+it("не разрезает эмодзи, обрезая название копии", async () => {
+  const database = mockDatabase();
+  const suffix = " (копия)";
+  database.boards.get(boardId)!.title =
+    `${"х".repeat(255 - suffix.length - 1)}😀`;
+  app = await setupBoardApp(database);
+
+  const copied = await request(`/boards/${boardId}/copy`, {
+    method: "POST",
+    body: { id: randomUUID() },
+  });
+
+  const { title } = BoardSchema.parse(await copied.json());
+  expect(title).toBe(`${"х".repeat(255 - suffix.length - 1)}${suffix}`);
+});
+
+it("не создаёт пустую копию, если исходную доску удалили во время копирования", async () => {
+  const database = mockDatabase();
+  const store = new InMemoryBoardDocumentStore();
+  store.exists = false;
+  app = await setupBoardApp(database, store);
+
+  const copied = await request(`/boards/${boardId}/copy`, {
+    method: "POST",
+    body: { id: randomUUID() },
+  });
+
+  expect(copied.status).toBe(404);
+  expect(database.board.create).not.toHaveBeenCalled();
 });

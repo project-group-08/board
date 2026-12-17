@@ -92,6 +92,7 @@ export class SessionService {
       },
       select: {
         id: true,
+        refresh_expires_at: true,
         user: { select: { id: true, username: true, email: true } },
       },
     });
@@ -104,16 +105,16 @@ export class SessionService {
   }
 
   // Сессия жива, пока её не отозвали и можно обновить токены.
-  async isActive(sessionId: bigint) {
+  async activeUntil(sessionId: bigint) {
     const session = await this.prisma.session.findFirst({
       where: {
         id: sessionId,
         revoked_at: null,
         refresh_expires_at: { gt: new Date() },
       },
-      select: { id: true },
+      select: { refresh_expires_at: true },
     });
-    return session !== null;
+    return session?.refresh_expires_at ?? null;
   }
 
   async revoke(

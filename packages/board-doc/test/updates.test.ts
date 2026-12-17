@@ -62,4 +62,21 @@ describe("hasUnknownItems", () => {
 
     expect(hasUnknownItems(document, Y.encodeStateAsUpdate(client))).toBe(true);
   });
+
+  it("находит удаление, которого нет на сервере, и пропускает известное", () => {
+    const { document } = updatesOf((elements) => {
+      elements.set("a", 1);
+      elements.set("b", 2);
+    });
+    document.getMap(BOARD_ELEMENTS_MAP).delete("b");
+    const client = new Y.Doc();
+    Y.applyUpdate(client, Y.encodeStateAsUpdate(document));
+
+    expect(hasUnknownItems(document, Y.encodeStateAsUpdate(client))).toBe(
+      false,
+    );
+
+    client.getMap(BOARD_ELEMENTS_MAP).delete("a");
+    expect(hasUnknownItems(document, Y.encodeStateAsUpdate(client))).toBe(true);
+  });
 });

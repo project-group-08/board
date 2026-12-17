@@ -14,12 +14,37 @@ export function compactUpdates(updates: readonly Uint8Array[]): Uint8Array {
   }
 }
 
-// Есть ли в апдейте записи, которых документ ещё не видел. Клиент при входе шлёт своё
-// состояние целиком, и у наблюдателя оно обычно уже есть на сервере; новые записи значат,
-// что клиент разошёлся с сервером.
-// Удаления сюда не входят: набор удалений апдейт несёт целиком, и без применения к копии
-// документа не отличить новое удаление от уже известного.
+// Есть ли в апдейте записи или удаления, которых документ ещё не видел. Клиент при входе
+// шлёт своё состояние целиком, и у наблюдателя оно обычно уже есть на сервере; новое
+// значит, что клиент разошёлся с сервером.
 export function hasUnknownItems(document: Y.Doc, update: Uint8Array): boolean {
   const missing = Y.diffUpdate(update, Y.encodeStateVector(document));
-  return Y.decodeUpdate(missing).structs.length > 0;
+  const { structs, ds } = Y.decodeUpdate(missing);
+  if (structs.length > 0) return true;
+
+  const known = Y.createDeleteSetFromStructStore(document.store);
+  for (const [client, deletes] of ds.clients) {
+    const ranges = known.clients.get(client) ?? [];
+    for (const { clock, len } of deletes) {
+      if (!isDeleted(ranges, clock, len)) return true;
+    }
+  }
+  return false;
+}
+
+function isDeleted(
+  ranges: readonly { clock: number; len: number }[],
+  clock: number,
+  len: number,
+) {
+  let low = 0;
+  let high = ranges.length - 1;
+  while (low <= high) {
+    const middle = (low + high) >>> 1;
+    const range = ranges[middle]!;
+    if (range.clock + range.len <= clock) low = middle + 1;
+    else if (range.clock > clock) high = middle - 1;
+    else return clock + len <= range.clock + range.len;
+  }
+  return false;
 }

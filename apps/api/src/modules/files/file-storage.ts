@@ -32,7 +32,12 @@ export class LocalFileStorage extends FileStorage {
 
   async put(key: string, source: Readable) {
     const path = this.path(key);
-    await mkdir(dirname(path), { recursive: true });
+    try {
+      await mkdir(dirname(path), { recursive: true });
+    } catch (error) {
+      source.destroy();
+      throw error;
+    }
     await pipeline(source, createWriteStream(path, { flags: "wx" }));
   }
 
