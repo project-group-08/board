@@ -27,8 +27,6 @@ export function commentThreadsQueryOptions(boardId: string) {
   });
 }
 
-// Ветку целиком приносят и ответ на запрос, и событие comment:changed: кладём её в кэш
-// на место прежней. Порядок веток задаёт сервер, новая встаёт в конец.
 export function cacheCommentThread(client: QueryClient, thread: CommentThread) {
   client.setQueryData(
     boardKeys.comments(thread.boardId),
@@ -41,7 +39,6 @@ export function cacheCommentThread(client: QueryClient, thread: CommentThread) {
   );
 }
 
-// Ветку удалили: убираем её из кэша, событие и ответ на запрос приходят в любом порядке.
 export function forgetCommentThread(
   client: QueryClient,
   boardId: string,

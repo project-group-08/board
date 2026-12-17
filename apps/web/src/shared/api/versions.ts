@@ -23,7 +23,6 @@ export function boardVersionsQueryOptions(boardId: string) {
   });
 }
 
-// Снимок версии — двоичный апдейт Yjs. По id он не меняется: браузер держит его в кэше.
 export async function readBoardVersionSnapshot(
   boardId: string,
   versionId: string,
