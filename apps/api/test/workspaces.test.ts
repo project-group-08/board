@@ -460,6 +460,21 @@ it("сервис возвращает 404 при удалении отсутст
   ).rejects.toMatchObject({ status: 404 });
 });
 
+it("не раскрывает тип чужого пространства постороннему", async () => {
+  const database = mockServiceDatabase();
+  database.workspace.deleteMany.mockResolvedValue({ count: 0 });
+  database.workspace.findUnique.mockResolvedValue(null);
+  serviceHarness = await setupService(database);
+
+  await expect(
+    serviceHarness.service.removeWorkspace(workspaceId, 7),
+  ).rejects.toMatchObject({ status: 404 });
+  expect(database.workspace.findUnique).toHaveBeenCalledWith({
+    where: { id: workspaceId, members: { some: { user_id: 7 } } },
+    select: { id: true, personal_user_id: true },
+  });
+});
+
 it("сервис возвращает 403, если пользователь не владелец при удалении", async () => {
   const database = mockServiceDatabase();
   database.workspace.deleteMany.mockResolvedValue({ count: 0 });

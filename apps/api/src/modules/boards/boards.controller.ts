@@ -14,7 +14,7 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import { ApiNoContentResponse, ApiOkResponse } from "@nestjs/swagger";
-import { BOARD_EDIT_ROLES, BoardIdSchema } from "@tabula/contracts/common";
+import { BoardIdSchema } from "@tabula/contracts/common";
 import {
   BoardSchema,
   UpdateBoardSchema,
@@ -47,7 +47,7 @@ export class BoardsController {
 
   @Patch(":boardId")
   @UseGuards(AuthOriginGuard, AuthJsonGuard, SessionGuard, BoardAccessGuard)
-  @BoardRoles(BOARD_EDIT_ROLES)
+  @BoardRoles(["owner"])
   @Header("Cache-Control", "no-store")
   @ApiOkResponse({ standardSchema: BoardSchema })
   rename(
