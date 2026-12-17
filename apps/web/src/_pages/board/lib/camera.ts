@@ -10,7 +10,7 @@ export function cameraCenteredOn(
   point: Vec2,
   insetLeft = 0,
 ): Pick<CameraState, "x" | "y"> {
-  const visibleInset = Math.min(insetLeft, camera.width / 2);
+  const visibleInset = Math.min(insetLeft, camera.width);
   const screenX = visibleInset + (camera.width - visibleInset) / 2;
   return {
     x: point.x - screenX / camera.zoom,

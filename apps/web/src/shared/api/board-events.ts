@@ -18,7 +18,7 @@ import {
 import { io, type Socket } from "socket.io-client";
 import type { z } from "zod";
 
-import { refreshSession } from "./auth";
+import { AuthRequestError, refreshSession } from "./auth";
 
 type EventsSocket = Socket<
   BoardEventsServerToClientEvents,
@@ -32,18 +32,16 @@ export type BoardEventHandlers = {
   onVersionRestored?: (message: BoardVersionRestored) => void;
   onCommentChanged?: (message: CommentChanged) => void;
   onCommentDeleted?: (message: CommentDeleted) => void;
-  // Сервер не подписал на доску: нет доступа или доски больше нет.
   onSubscribeDenied?: (error: string) => void;
-  // Канал снова принял подписку после обрыва: события за время обрыва потеряны.
-  onResubscribed?: () => void;
+  onSubscribed?: () => void;
 };
 
-// joined: подписка уже была в канале, и следующий вход — повторный.
 type Subscription = {
   boardId: string;
   handlers: BoardEventHandlers;
-  joined: boolean;
 };
+
+const REFRESH_RETRY_MS = 5000;
 
 let socket: EventsSocket | undefined;
 const subscriptions = new Set<Subscription>();
@@ -55,12 +53,10 @@ function subscribedTo(boardId: string) {
 function join(events: EventsSocket, boardId: string) {
   events.emit("board:subscribe", { boardId }, (result) => {
     for (const entry of subscribedTo(boardId)) {
-      if (!result.ok) {
-        entry.handlers.onSubscribeDenied?.(result.error);
-      } else if (entry.joined) {
-        entry.handlers.onResubscribed?.();
+      if (result.ok) {
+        entry.handlers.onSubscribed?.();
       } else {
-        entry.joined = true;
+        entry.handlers.onSubscribeDenied?.(result.error);
       }
     }
   });
@@ -84,16 +80,19 @@ function eventsSocket() {
   const events: EventsSocket = io(BOARD_EVENTS_NAMESPACE, {
     autoConnect: false,
   });
-  // Сервер не пустил или отключил сокет: обычно истекла сессия. Обновляем её один раз
-  // до следующего удачного подключения, иначе отказ превратился бы в цикл запросов.
   let refreshed = false;
   const refreshAndReconnect = () => {
     if (refreshed || subscriptions.size === 0) return;
     refreshed = true;
     refreshSession().then(
-      // Пока шло обновление, подписки могли закрыть.
       () => subscriptions.size > 0 && events.connect(),
-      () => undefined,
+      (error: unknown) => {
+        if (error instanceof AuthRequestError && error.status === 401) return;
+        window.setTimeout(() => {
+          refreshed = false;
+          if (subscriptions.size > 0) events.connect();
+        }, REFRESH_RETRY_MS);
+      },
     );
   };
 
@@ -144,9 +143,7 @@ export function subscribeBoardEvents(
   const events = eventsSocket();
   const current = subscribedTo(boardId);
   const first = current.length === 0;
-  // Сокет уже в канале этой доски: новая подписка получает события сразу.
-  const joined = events.connected && current.some((entry) => entry.joined);
-  const entry = { boardId, handlers, joined };
+  const entry = { boardId, handlers };
   subscriptions.add(entry);
   if (!events.connected) {
     events.connect();

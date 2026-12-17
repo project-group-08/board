@@ -48,6 +48,14 @@ export function CommentCard({
     );
   }, []);
 
+  useLayoutEffect(() => {
+    const card = ref.current;
+    const layer = card?.offsetParent;
+    if (!card || !(layer instanceof HTMLElement)) return;
+    const lowest = layer.clientHeight - MARGIN - card.offsetHeight;
+    card.style.top = `${Math.max(MARGIN, Math.min(top, lowest))}px`;
+  });
+
   return (
     <section
       ref={ref}

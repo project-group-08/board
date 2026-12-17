@@ -2,7 +2,7 @@
 
 import { canEditBoard, type BoardRole } from "@tabula/contracts/common";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { authSessionQueryOptions, refreshSession } from "@/shared/api";
 
@@ -34,6 +34,7 @@ export const LiveBoard = ({
   const name = auth.data?.username ?? "Участник";
   const userId = auth.data?.userId ?? null;
   const [live, reopen] = useLiveDocument();
+  const [reconnecting, setReconnecting] = useState(false);
   const session = useMemo<BoardSession>(
     () => ({
       boardId,
@@ -50,15 +51,19 @@ export const LiveBoard = ({
 
   // Сокет мог отказать из-за истёкшей сессии: обновляем её и входим с новым документом.
   const retry = () => {
+    setReconnecting(true);
     void refreshSession()
       .catch(() => undefined)
-      .then(reopen);
+      .then(() => {
+        setReconnecting(false);
+        reopen();
+      });
   };
 
   return (
     <BoardSessionProvider value={session}>
       <PresenceProvider store={live.presence}>
-        <div className="relative h-full w-full">
+        <div className="relative h-full w-full" inert={reconnecting}>
           <BoardCanvas
             key={live.attempt}
             live={live}

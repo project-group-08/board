@@ -33,6 +33,7 @@ export type PinPreview = {
 export type PinDrag = {
   move: (from: Vec2, to: Vec2) => void;
   drop: () => void;
+  cancel: () => void;
 };
 
 export function CommentPin({
@@ -112,8 +113,10 @@ export function CommentPin({
         if (moved) drag?.drop();
       }}
       onPointerCancel={() => {
+        const moved = gesture.current?.moved ?? false;
         gesture.current = null;
         setDragging(false);
+        if (moved) drag?.cancel();
       }}
       onClick={() => {
         if (dragged.current) {

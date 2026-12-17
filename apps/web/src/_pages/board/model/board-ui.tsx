@@ -15,7 +15,7 @@ export type BoardUiState = {
   restoreOpen: boolean;
   // Версия, которую восстанавливает этот участник: на своё событие не показываем
   // второе уведомление.
-  ownRestoreId: string | null;
+  ownRestore: { versionId: string; seen: boolean; answered: boolean } | null;
   commentDraft: Vec2 | null;
   openThreadId: string | null;
   shareOpen: boolean;
@@ -29,8 +29,9 @@ export type BoardUiState = {
   startRestore: (versionId: string) => void;
   restoreSucceeded: () => void;
   restoreFailed: () => void;
-  // Пришло событие о восстановлении: true, если это наше, и отметку снимаем.
+  // Пришло событие о восстановлении: true, если это наше.
   takeOwnRestore: (versionId: string) => boolean;
+  forgetOwnRestore: () => void;
   startComment: (at: Vec2) => void;
   openThread: (id: string) => void;
   closeComment: () => void;
@@ -50,7 +51,7 @@ export function createBoardUiStore(): StoreApi<BoardUiState> {
     sidePanel: null,
     previewVersionId: null,
     restoreOpen: false,
-    ownRestoreId: null,
+    ownRestore: null,
     commentDraft: null,
     openThreadId: null,
     shareOpen: false,
@@ -72,14 +73,25 @@ export function createBoardUiStore(): StoreApi<BoardUiState> {
     previewVersion: (id) =>
       set({ previewVersionId: id, ...(id === null && { restoreOpen: false }) }),
     setRestoreOpen: (open) => set({ restoreOpen: open }),
-    startRestore: (versionId) => set({ ownRestoreId: versionId }),
-    restoreSucceeded: () => set({ sidePanel: null, ...previewClosed }),
-    restoreFailed: () => set({ ownRestoreId: null, restoreOpen: false }),
+    startRestore: (versionId) =>
+      set({ ownRestore: { versionId, seen: false, answered: false } }),
+    restoreSucceeded: () =>
+      set(({ ownRestore }) => ({
+        sidePanel: null,
+        ...previewClosed,
+        ownRestore:
+          ownRestore && !ownRestore.seen
+            ? { ...ownRestore, answered: true }
+            : null,
+      })),
+    restoreFailed: () => set({ ownRestore: null, restoreOpen: false }),
     takeOwnRestore: (versionId) => {
-      if (get().ownRestoreId !== versionId) return false;
-      set({ ownRestoreId: null });
+      const own = get().ownRestore;
+      if (own?.versionId !== versionId) return false;
+      set({ ownRestore: own.answered ? null : { ...own, seen: true } });
       return true;
     },
+    forgetOwnRestore: () => set({ ownRestore: null }),
     startComment: (at) => set({ commentDraft: at, openThreadId: null }),
     openThread: (id) => set({ openThreadId: id, commentDraft: null }),
     closeComment: () => set({ commentDraft: null, openThreadId: null }),

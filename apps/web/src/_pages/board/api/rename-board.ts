@@ -13,18 +13,26 @@ export function useRenameBoard(boardId: string) {
     mutationFn: (title: string) => renameBoard(client, boardId, { title }),
     // Новое название видно сразу; при ошибке вернём прежнее.
     onMutate: (title) => {
-      const previous = client.getQueryData<Board>(key);
+      const previous = client.getQueryData<Board>(key)?.title;
       client.setQueryData<Board>(key, (data) => data && { ...data, title });
       return { previous };
     },
-    onSuccess: (board) => client.setQueryData(key, board),
-    onError: (_error, _title, context) => {
-      client.setQueryData(key, context?.previous);
+    onError: (_error, title, context) => {
+      const previous = context?.previous;
+      if (previous !== undefined) {
+        client.setQueryData<Board>(
+          key,
+          (data) =>
+            data &&
+            (data.title === title ? { ...data, title: previous } : data),
+        );
+      }
       toast.add({
         variant: "error",
         title: "Не удалось переименовать доску",
         description: "Название осталось прежним. Попробуйте ещё раз.",
       });
     },
+    onSettled: () => client.invalidateQueries({ queryKey: key, exact: true }),
   });
 }

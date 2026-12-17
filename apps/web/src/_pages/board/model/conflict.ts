@@ -38,8 +38,7 @@ export function remoteDeletion(
   return { elements, target };
 }
 
-export function deletionTitle(name: string | null, target: BoardElement) {
+export function deletionTitle(target: BoardElement) {
   const title = elementTitle(target);
-  const what = title ? `блок «${title}»` : "блок";
-  return name ? `${name} удалил(а) ${what}` : `Участник удалил ${what}`;
+  return title ? `Участник удалил блок «${title}»` : "Участник удалил блок";
 }

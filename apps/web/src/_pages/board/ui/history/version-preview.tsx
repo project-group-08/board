@@ -3,7 +3,7 @@
 import { documentFromSnapshot } from "@tabula/board-doc";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Board as ApeiroBoard } from "apeiro/react";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 
 import {
   boardVersionSnapshotQueryOptions,
@@ -33,9 +33,12 @@ export function VersionPreview() {
 function VersionPreviewView({ previewId }: { previewId: string }) {
   const { boardId, readOnly } = useBoardSession();
   const versions = useInfiniteQuery(boardVersionsQueryOptions(boardId));
-  const version = versions.data?.pages
+  const found = versions.data?.pages
     .flatMap((page) => page.items)
     .find(({ id }) => id === previewId);
+  const [seen, setSeen] = useState(found);
+  if (found && found !== seen) setSeen(found);
+  const version = found ?? (seen?.id === previewId ? seen : undefined);
 
   if (!version) return null;
   return (

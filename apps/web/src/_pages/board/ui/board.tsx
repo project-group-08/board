@@ -4,10 +4,12 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
 import {
+  ApiRequestError,
   boardQueryOptions,
   boardVersionsQueryOptions,
   commentThreadsQueryOptions,
 } from "@/shared/api";
+import { useToast } from "@/shared/ui/toast";
 import { TooltipProvider } from "@/shared/ui/tooltip";
 
 import { useBoardEvents } from "../api/board-events";
@@ -31,19 +33,36 @@ export const Board = ({ boardId, onProgress }: BoardProps) => (
 // Название и роль приходят по REST; пока их нет, живую доску не открываем.
 const BoardLoader = ({ boardId, onProgress }: BoardProps) => {
   const board = useQuery(boardQueryOptions(boardId));
+  const loaded = board.data !== undefined;
   const comments = useQuery({
     ...commentThreadsQueryOptions(boardId),
-    enabled: board.isSuccess,
+    enabled: loaded,
   });
   const versions = useInfiniteQuery({
     ...boardVersionsQueryOptions(boardId),
-    enabled: board.isSuccess,
+    enabled: loaded,
   });
   const [canvas, setCanvas] = useState<CanvasState>("loading");
+  const toast = useToast();
   useBoardEvents(boardId);
 
+  const denied =
+    board.error instanceof ApiRequestError &&
+    [401, 403, 404].includes(board.error.status);
+  const closed = board.isError && (!loaded || denied);
+  const stale = board.isError && !closed;
+
+  useEffect(() => {
+    if (stale) {
+      toast.add({
+        variant: "error",
+        title: "Не удалось обновить данные доски",
+      });
+    }
+  }, [stale, toast]);
+
   const steps = [
-    board.isSuccess,
+    loaded,
     canvas === "ready",
     !comments.isPending,
     !versions.isPending,
@@ -51,13 +70,13 @@ const BoardLoader = ({ boardId, onProgress }: BoardProps) => {
   const percent = Math.round(
     (steps.filter(Boolean).length / steps.length) * 100,
   );
-  const failed = board.isError || canvas === "failed";
+  const failed = closed || canvas === "failed";
 
   useEffect(() => {
     onProgress({ percent, failed });
   }, [onProgress, percent, failed]);
 
-  if (board.isError) {
+  if (closed) {
     return (
       <BoardLoadError
         error={board.error}
@@ -65,7 +84,7 @@ const BoardLoader = ({ boardId, onProgress }: BoardProps) => {
       />
     );
   }
-  if (!board.isSuccess) return null;
+  if (!board.data) return null;
 
   return (
     <div className="h-full w-full" inert={!failed && percent < 100}>

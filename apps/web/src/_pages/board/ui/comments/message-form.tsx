@@ -1,24 +1,23 @@
 "use client";
 
-import type { CommentMessage } from "@tabula/contracts/http/comments";
-import { ArrowUp, X } from "lucide-react";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { COMMENT_TEXT_MAX_LENGTH } from "@tabula/contracts/common";
 import {
-  useEffect,
-  useRef,
-  useState,
-  type FormEvent,
-  type RefObject,
-} from "react";
+  CreateCommentMessageSchema,
+  UpdateCommentMessageSchema,
+  type CommentMessage,
+  type UpdateCommentMessage,
+} from "@tabula/contracts/http/comments";
+import { ArrowUp, X } from "lucide-react";
+import { useEffect, useRef, type RefObject } from "react";
+import { useForm, useWatch } from "react-hook-form";
 
 import { Button } from "@/shared/ui/button";
 import { IconButton } from "@/shared/ui/icon-button";
 import { Input } from "@/shared/ui/input";
 
-function useFocusOnMount() {
-  const ref = useRef<HTMLInputElement>(null);
-  useEffect(() => ref.current?.focus(), []);
-  return ref;
-}
+const MessageTextSchema = CreateCommentMessageSchema.pick({ text: true });
+const tooLong = `Не больше ${COMMENT_TEXT_MAX_LENGTH} символов`;
 
 export function MessageForm({
   label,
@@ -37,21 +36,40 @@ export function MessageForm({
   inputRef?: RefObject<HTMLInputElement | null>;
   quote?: CommentMessage;
   onCancelQuote?: () => void;
-  onSubmit: (text: string) => void;
+  onSubmit: (text: string) => Promise<unknown>;
 }) {
-  const [text, setText] = useState("");
-  const focusRef = useFocusOnMount();
-  const canSubmit = text.trim() !== "";
+  const {
+    register,
+    handleSubmit,
+    reset,
+    control,
+    formState: { errors, isSubmitting },
+  } = useForm<UpdateCommentMessage>({
+    resolver: zodResolver(MessageTextSchema),
+    defaultValues: { text: "" },
+  });
+  const text = useWatch({ control, name: "text" });
+  const field = useRef<HTMLInputElement>(null);
+  const { ref, ...textField } = register("text");
+  const canSubmit = text.trim() !== "" && !isSubmitting;
 
-  const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!canSubmit) return;
-    onSubmit(text.trim());
-    setText("");
-  };
+  useEffect(() => {
+    if (focusOnMount) field.current?.focus();
+  }, [focusOnMount]);
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-[var(--space-8)]">
+    <form
+      noValidate
+      onSubmit={(event) =>
+        void handleSubmit(({ text }) =>
+          onSubmit(text).then(
+            () => reset(),
+            () => undefined,
+          ),
+        )(event)
+      }
+      className="flex flex-col gap-[var(--space-8)]"
+    >
       {quote && (
         <div className="flex items-start gap-[var(--space-4)]">
           <Quote message={quote} />
@@ -69,11 +87,15 @@ export function MessageForm({
       )}
       <div className="relative flex">
         <Input
-          ref={focusOnMount ? focusRef : inputRef}
+          {...textField}
+          ref={(input) => {
+            ref(input);
+            field.current = input;
+            if (inputRef) inputRef.current = input;
+          }}
           aria-label={label}
+          aria-invalid={errors.text ? true : undefined}
           placeholder={placeholder}
-          value={text}
-          onChange={(event) => setText(event.target.value)}
           className={`pr-[40px] ${borderless ? "h-[38px] border-transparent hover:not-disabled:not-focus:border-transparent focus:border-transparent focus:shadow-none" : ""}`}
           onKeyDown={(event) => {
             // Escape сначала снимает цитату и только потом закрывает карточку.
@@ -93,6 +115,11 @@ export function MessageForm({
           <ArrowUp strokeWidth={2} />
         </IconButton>
       </div>
+      {errors.text && (
+        <p role="alert" className="text-destructive [font:var(--type-caption)]">
+          {tooLong}
+        </p>
+      )}
     </form>
   );
 }
@@ -118,12 +145,22 @@ export function EditForm({
   onCancel,
 }: {
   text: string;
-  onSave: (text: string) => void;
+  onSave: (text: string) => Promise<unknown>;
   onCancel: () => void;
 }) {
-  const [value, setValue] = useState(text);
+  const {
+    register,
+    handleSubmit,
+    control,
+    formState: { errors, isSubmitting },
+  } = useForm<UpdateCommentMessage>({
+    resolver: zodResolver(UpdateCommentMessageSchema),
+    defaultValues: { text },
+  });
+  const value = useWatch({ control, name: "text" });
   const field = useRef<HTMLInputElement>(null);
-  const canSave = value.trim() !== "";
+  const { ref, ...textField } = register("text");
+  const canSave = value.trim() !== "" && !isSubmitting;
 
   useEffect(() => {
     const input = field.current;
@@ -134,17 +171,22 @@ export function EditForm({
 
   return (
     <form
+      noValidate
       className="flex flex-col gap-[var(--space-8)]"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (canSave) onSave(value.trim());
-      }}
+      onSubmit={(event) =>
+        void handleSubmit(({ text }) => onSave(text).catch(() => undefined))(
+          event,
+        )
+      }
     >
       <Input
-        ref={field}
+        {...textField}
+        ref={(input) => {
+          ref(input);
+          field.current = input;
+        }}
         aria-label="Текст сообщения"
-        value={value}
-        onChange={(event) => setValue(event.target.value)}
+        aria-invalid={errors.text ? true : undefined}
         onKeyDown={(event) => {
           // Escape отменяет правку, а карточку не закрывает.
           if (event.key === "Escape") {
@@ -154,6 +196,11 @@ export function EditForm({
           event.stopPropagation();
         }}
       />
+      {errors.text && (
+        <p role="alert" className="text-destructive [font:var(--type-caption)]">
+          {tooLong}
+        </p>
+      )}
       <div className="flex justify-end gap-[var(--space-8)]">
         <Button variant="ghost" size="small" onClick={onCancel}>
           Отмена

@@ -10,7 +10,7 @@ export function CommentComposer({
   onSubmit,
 }: {
   pin: Vec2;
-  onSubmit: (text: string) => void;
+  onSubmit: (text: string) => Promise<unknown>;
 }) {
   return (
     <CommentCard pin={pin} label="Новый комментарий" compact>

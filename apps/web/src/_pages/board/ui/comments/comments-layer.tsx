@@ -108,6 +108,10 @@ function ThreadPin({
       latest.current = null;
       setDragAt(null);
     },
+    cancel: () => {
+      latest.current = null;
+      setDragAt(null);
+    },
   };
 
   return (

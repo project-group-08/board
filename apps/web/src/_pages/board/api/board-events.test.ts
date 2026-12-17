@@ -80,12 +80,12 @@ it("помечает устаревшим список версий, но не �
   expect(client.getQueryState(snapshot)?.isInvalidated).toBe(false);
 });
 
-it("после переподключения канала перечитывает доску, версии и комментарии", () => {
+it("после входа в канал перечитывает доску, версии и комментарии", () => {
   const { client, handlers } = setup();
   client.setQueryData(boardKeys.versions(boardId), []);
   client.setQueryData(boardKeys.comments(boardId), []);
 
-  handlers.onResubscribed?.();
+  handlers.onSubscribed?.();
 
   for (const key of [
     boardKeys.detail(boardId),

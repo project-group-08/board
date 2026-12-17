@@ -59,7 +59,7 @@ export function ColorPicker({
         )}
         <div
           data-color-group="colors"
-          className="grid min-w-0 grid-cols-[repeat(6,24px)] gap-[var(--space-8)]"
+          className="flex max-w-[calc(6*24px+5*var(--space-8))] min-w-0 flex-wrap gap-[var(--space-8)]"
         >
           {options.map(swatch)}
         </div>

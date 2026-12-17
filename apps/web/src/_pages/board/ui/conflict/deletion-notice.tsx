@@ -1,25 +1,16 @@
 "use client";
 
 import { useBoard } from "apeiro/react";
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 
 import { useToast } from "@/shared/ui/toast";
 
 import { deletionTitle, remoteDeletion } from "../../model/conflict";
-import { useEditLocks } from "../../model/presence";
 
 // Другой участник удалил блок, который этот пользователь правил: предлагаем вернуть.
 export function DeletionNotice() {
   const board = useBoard();
   const toast = useToast();
-  const locks = useEditLocks();
-  // Выделение удалившего обычно приходит пустым раньше самого удаления: помним, кто
-  // держал элемент последним.
-  const holders = useRef(new Map<string, string>());
-
-  useEffect(() => {
-    for (const lock of locks) holders.current.set(lock.elementId, lock.name);
-  }, [locks]);
 
   useEffect(() => {
     // Движок сам убирает удалённое из выделения, и это может случиться раньше, чем
@@ -50,10 +41,7 @@ export function DeletionNotice() {
       if (!deletion) return;
       toast.add({
         variant: "error",
-        title: deletionTitle(
-          holders.current.get(deletion.target.id) ?? null,
-          deletion.target,
-        ),
+        title: deletionTitle(deletion.target),
         description: "Вы редактировали его в этот момент",
         action: {
           label: "Вернуть",

@@ -1,6 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 
-import { restoreBoardVersion } from "@/shared/api";
+import { ApiRequestError, restoreBoardVersion } from "@/shared/api";
 import { useToast } from "@/shared/ui/toast";
 
 import { versionRestoredMessage } from "../lib/version-messages";
@@ -13,25 +13,37 @@ export function useRestoreVersion(
 ) {
   const store = useBoardUiStore();
   const toast = useToast();
+  const succeeded = () => {
+    store.getState().restoreSucceeded();
+    toast.add({
+      variant: "success",
+      ...versionRestoredMessage(createdAt, null),
+    });
+  };
 
   return useMutation({
     mutationFn: () => restoreBoardVersion(boardId, versionId),
     // Сервер рассылает событие о восстановлении раньше, чем отвечает на запрос:
     // отмечаем своё восстановление до отправки, иначе уведомление покажется дважды.
     onMutate: () => store.getState().startRestore(versionId),
-    onSuccess: () => {
-      store.getState().restoreSucceeded();
-      toast.add({
-        variant: "success",
-        ...versionRestoredMessage(createdAt, null),
-      });
-    },
-    onError: () => {
+    onSuccess: succeeded,
+    onError: (error) => {
+      if (store.getState().ownRestore?.seen) {
+        succeeded();
+        return;
+      }
       store.getState().restoreFailed();
       toast.add({
         variant: "error",
-        title: "Не удалось восстановить версию",
-        description: "Доска не изменилась. Попробуйте ещё раз.",
+        ...(error instanceof ApiRequestError
+          ? {
+              title: "Не удалось восстановить версию",
+              description: "Доска не изменилась. Попробуйте ещё раз.",
+            }
+          : {
+              title: "Не удалось узнать, восстановилась ли версия",
+              description: "Проверьте доску и историю версий.",
+            }),
       });
     },
   });

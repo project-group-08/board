@@ -63,6 +63,15 @@ describe("Связь с доской", () => {
 
     rerender(
       <ToastProvider>
+        <ConnectionLabel status="connecting" />
+        <ConnectionToasts status="connecting" />
+      </ToastProvider>,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Нет соединения");
+    expect(screen.queryByText("Связь восстановлена")).not.toBeInTheDocument();
+
+    rerender(
+      <ToastProvider>
         <ConnectionLabel status="connected" />
         <ConnectionToasts status="connected" />
       </ToastProvider>,
@@ -70,5 +79,15 @@ describe("Связь с доской", () => {
 
     expect(screen.getByRole("status")).toBeEmptyDOMElement();
     expect(await screen.findByText("Связь восстановлена")).toBeInTheDocument();
+  });
+
+  it("не показывает обрыв, пока доска подключается в первый раз", () => {
+    render(
+      <ToastProvider>
+        <ConnectionLabel status="connecting" />
+      </ToastProvider>,
+    );
+
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
   });
 });

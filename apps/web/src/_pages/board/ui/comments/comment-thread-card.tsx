@@ -46,8 +46,8 @@ export function CommentThreadCard({
   thread: CommentThread;
   currentUserId: number | null;
   onClose: () => void;
-  onReply: (text: string, replyToId?: string) => void;
-  onEdit: (messageId: string, text: string) => void;
+  onReply: (text: string, replyToId?: string) => Promise<unknown>;
+  onEdit: (messageId: string, text: string) => Promise<unknown>;
   onDelete: (messageId: string) => void;
   onDeleteThread: () => void;
   onResolve?: () => void;
@@ -119,9 +119,9 @@ export function CommentThreadCard({
             }}
             onStartEdit={() => setEditingId(message.id)}
             onCancelEdit={() => setEditingId(null)}
-            onSave={(text) => {
+            onSave={async (text) => {
+              if (text !== message.text) await onEdit(message.id, text);
               setEditingId(null);
-              if (text !== message.text) onEdit(message.id, text);
             }}
             onDelete={() => {
               if (index > 0) onDelete(message.id);
@@ -159,8 +159,8 @@ export function CommentThreadCard({
           inputRef={input}
           quote={quote}
           onCancelQuote={() => setReplyToId(null)}
-          onSubmit={(text) => {
-            onReply(text, quote?.id);
+          onSubmit={async (text) => {
+            await onReply(text, quote?.id);
             setReplyToId(null);
           }}
         />
@@ -191,7 +191,7 @@ function MessageItem({
   onReply: () => void;
   onStartEdit: () => void;
   onCancelEdit: () => void;
-  onSave: (text: string) => void;
+  onSave: (text: string) => Promise<unknown>;
   onDelete: () => void;
 }) {
   return (

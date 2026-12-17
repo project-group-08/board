@@ -57,7 +57,10 @@ vi.mock("socket.io-client", () => ({
     return socket;
   },
 }));
-vi.mock("./auth", () => ({ refreshSession }));
+vi.mock("./auth", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./auth")>()),
+  refreshSession,
+}));
 
 const first = "0b8f2f6c-3f8e-4c41-9a5e-6a3f1c2d4e5f";
 const second = "1c9a3a7d-4a9f-4d52-8b4a-7b4a2d3e5f60";
@@ -118,19 +121,19 @@ it("сообщает об отказе сервера впустить в кан
   expect(onSubscribeDenied).toHaveBeenCalledWith("Нет доступа");
 });
 
-it("после переподключения просит перечитать данные, а при первом входе нет", async () => {
+it("просит перечитать данные при каждом входе в канал, и при первом тоже", async () => {
   const subscribe = await load();
-  const onResubscribed = vi.fn<() => void>();
+  const onSubscribed = vi.fn<() => void>();
   const onLater = vi.fn<() => void>();
-  subscribe(first, { onResubscribed });
-  subscribe(first, { onResubscribed: onLater });
-  expect(onResubscribed).not.toHaveBeenCalled();
+  subscribe(first, { onSubscribed });
+  subscribe(first, { onSubscribed: onLater });
+  expect(onSubscribed).toHaveBeenCalledTimes(1);
   expect(onLater).not.toHaveBeenCalled();
 
   socket().disconnect();
   socket().connect();
 
-  expect(onResubscribed).toHaveBeenCalledTimes(1);
+  expect(onSubscribed).toHaveBeenCalledTimes(2);
   expect(onLater).toHaveBeenCalledTimes(1);
 });
 
@@ -162,4 +165,45 @@ it("после отказа в подключении обновляет сес�
   await vi.waitFor(() => expect(connect).toHaveBeenCalledTimes(1));
 
   expect(refreshSession).toHaveBeenCalledTimes(1);
+});
+
+it("после сбоя сети при обновлении сессии пробует подключиться снова", async () => {
+  vi.useFakeTimers();
+  try {
+    const subscribe = await load();
+    subscribe(first, {});
+    const events = socket();
+    events.disconnect();
+    const connect = vi.spyOn(events, "connect");
+    refreshSession.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+
+    events.receive("disconnect", "io server disconnect");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(connect).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(connect).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("не переподключается, если сессию обновить окончательно нельзя", async () => {
+  vi.useFakeTimers();
+  try {
+    const { AuthRequestError } = await import("./auth");
+    const subscribe = await load();
+    subscribe(first, {});
+    const events = socket();
+    events.disconnect();
+    const connect = vi.spyOn(events, "connect");
+    refreshSession.mockRejectedValueOnce(new AuthRequestError(401));
+
+    events.receive("disconnect", "io server disconnect");
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(connect).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });

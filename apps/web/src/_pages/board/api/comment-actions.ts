@@ -29,8 +29,16 @@ const retry = (failures: number, error: Error) =>
 export function useCommentActions(boardId: string) {
   const client = useQueryClient();
   const toast = useToast();
-  const onSuccess = (thread: CommentThread) =>
-    cacheCommentThread(client, thread);
+  const refetchComments = () =>
+    void client.invalidateQueries({ queryKey: boardKeys.comments(boardId) });
+  const onSuccess = (thread: CommentThread) => {
+    client.setQueryData(
+      boardKeys.comments(boardId),
+      (threads: CommentThread[] | undefined) =>
+        threads?.map((known) => (known.id === thread.id ? thread : known)),
+    );
+    refetchComments();
+  };
   const failed = (title: string) => () =>
     toast.add({
       variant: "error",
@@ -42,7 +50,10 @@ export function useCommentActions(boardId: string) {
     mutationFn: (body: CreateCommentThread) =>
       createCommentThread(boardId, body),
     retry,
-    onSuccess,
+    onSuccess: (thread) => {
+      cacheCommentThread(client, thread);
+      refetchComments();
+    },
     onError: failed("Не удалось добавить комментарий"),
   });
   const reply = useMutation({
@@ -108,7 +119,7 @@ export function useCommentActions(boardId: string) {
     },
     onSuccess,
     onError: (_error, { title }) => {
-      void client.invalidateQueries({ queryKey: boardKeys.comments(boardId) });
+      refetchComments();
       failed(title)();
     },
   });
@@ -119,18 +130,17 @@ export function useCommentActions(boardId: string) {
       input: { anchor: CommentAnchor; text: string },
       onCreated: (threadId: string) => void,
     ) =>
-      create.mutate(
-        {
+      create
+        .mutateAsync({
           id: crypto.randomUUID(),
           messageId: crypto.randomUUID(),
           ...input,
-        },
-        { onSuccess: (thread) => onCreated(thread.id) },
-      ),
+        })
+        .then((thread) => onCreated(thread.id)),
     reply: (threadId: string, text: string, replyToId?: string) =>
-      reply.mutate({ threadId, id: crypto.randomUUID(), text, replyToId }),
+      reply.mutateAsync({ threadId, id: crypto.randomUUID(), text, replyToId }),
     edit: (threadId: string, messageId: string, text: string) =>
-      editMessage.mutate({ threadId, messageId, text }),
+      editMessage.mutateAsync({ threadId, messageId, text }),
     removeMessage: (threadId: string, messageId: string) =>
       removeMessage.mutate({ threadId, messageId }),
     removeThread: (threadId: string, onRemoved: () => void) =>

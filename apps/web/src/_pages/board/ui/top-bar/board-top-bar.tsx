@@ -3,7 +3,11 @@
 import { useQuery } from "@tanstack/react-query";
 import type { CollaborationStatus } from "apeiro/react";
 
-import { boardQueryOptions } from "@/shared/api";
+import {
+  authSessionQueryOptions,
+  boardQueryOptions,
+  workspacesQueryOptions,
+} from "@/shared/api";
 import { routes } from "@/shared/routes";
 
 import { useRenameBoard } from "../../api/rename-board";
@@ -21,7 +25,7 @@ export function BoardTopBar({
   title: string;
   status: CollaborationStatus;
 }) {
-  const { boardId, readOnly } = useBoardSession();
+  const { boardId, role, readOnly } = useBoardSession();
   const toggleHistory = useBoardUi((state) => state.toggleHistory);
   const toggleResolvedComments = useBoardUi(
     (state) => state.toggleResolvedComments,
@@ -32,12 +36,27 @@ export function BoardTopBar({
     ...boardQueryOptions(boardId),
     select: (board) => board.workspaceId,
   }).data;
+  const email = useQuery({ ...authSessionQueryOptions(), enabled: false }).data
+    ?.email;
+  const member = useQuery({
+    ...workspacesQueryOptions(email ?? ""),
+    enabled: email !== undefined && workspaceId !== undefined,
+    select: (workspaces) => workspaces.some(({ id }) => id === workspaceId),
+  }).data;
 
   return (
     <TopBar
       title={title}
-      backHref={workspaceId ? routes.workspace(workspaceId) : routes.workspaces}
-      onRename={readOnly ? undefined : (next) => rename.mutate(next)}
+      backHref={
+        workspaceId && member
+          ? routes.workspace(workspaceId)
+          : routes.workspaces
+      }
+      onRename={
+        role === "owner" && !rename.isPending
+          ? (next) => rename.mutate(next)
+          : undefined
+      }
       onHistoryToggle={toggleHistory}
       onResolvedCommentsToggle={toggleResolvedComments}
       onExport={() => setExportOpen(true)}

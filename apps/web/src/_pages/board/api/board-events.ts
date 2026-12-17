@@ -48,8 +48,8 @@ export function boardEventHandlers(
     onCommentChanged: ({ thread }) => cacheCommentThread(client, thread),
     onCommentDeleted: ({ threadId }) =>
       forgetCommentThread(client, boardId, threadId),
-    // Пока канал был отключён, события могли пройти мимо: перечитываем данные доски.
-    onResubscribed: () => {
+    // Пока сокет входил в канал, события могли пройти мимо: перечитываем данные доски.
+    onSubscribed: () => {
       refetchBoard();
       refetchVersions();
       void client.invalidateQueries({ queryKey: boardKeys.comments(boardId) });
@@ -77,9 +77,13 @@ export function useBoardEvents(boardId: string) {
         ...versionRestoredMessage(new Date(versionCreatedAt), restoredBy.name),
       });
     };
-    return subscribeBoardEvents(
-      boardId,
-      boardEventHandlers(client, boardId, onRestored),
-    );
+    const handlers = boardEventHandlers(client, boardId, onRestored);
+    return subscribeBoardEvents(boardId, {
+      ...handlers,
+      onSubscribed: () => {
+        handlers.onSubscribed?.();
+        store.getState().forgetOwnRestore();
+      },
+    });
   }, [client, boardId, store, toast]);
 }

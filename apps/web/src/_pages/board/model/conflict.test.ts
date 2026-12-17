@@ -68,10 +68,10 @@ describe("remoteDeletion", () => {
 });
 
 describe("deletionTitle", () => {
-  it("называет участника и блок, если они известны", () => {
-    expect(deletionTitle("Катя", shape("a", "Redis"))).toBe(
-      "Катя удалил(а) блок «Redis»",
+  it("называет блок, а автора не угадывает", () => {
+    expect(deletionTitle(shape("a", "Redis"))).toBe(
+      "Участник удалил блок «Redis»",
     );
-    expect(deletionTitle(null, shape("a"))).toBe("Участник удалил блок");
+    expect(deletionTitle(shape("a"))).toBe("Участник удалил блок");
   });
 });

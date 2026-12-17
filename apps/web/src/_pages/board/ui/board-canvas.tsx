@@ -62,6 +62,7 @@ export const BoardCanvas = ({
   const { boardId, readOnly, user } = useBoardSession();
   const { theme } = useTheme();
   const startComment = useBoardUi((state) => state.startComment);
+  const previewing = useBoardUi((state) => state.previewVersionId !== null);
   const toast = useToast();
   const [status, setStatus] = useState<CollaborationStatus>("connecting");
   const synced = useRef(false);
@@ -100,7 +101,7 @@ export const BoardCanvas = ({
       config={{
         ...boardConfig,
         theme,
-        readOnly,
+        readOnly: readOnly || previewing,
         onComment: startComment,
         upload,
         onReady: () => onCanvasChange("ready"),
