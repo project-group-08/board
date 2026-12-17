@@ -1,5 +1,11 @@
+import { NotFoundException } from "@nestjs/common";
 import { BOARD_ELEMENTS_MAX } from "@tabula/contracts/common";
 import { presenceColor } from "@tabula/contracts/ws";
+import {
+  type BroadcastOperator,
+  type DefaultEventsMap,
+  Server,
+} from "socket.io";
 import { io } from "socket.io-client";
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -9,6 +15,8 @@ import {
 } from "y-protocols/awareness";
 import * as Y from "yjs";
 
+import { BoardsService } from "../src/modules/boards/boards.service.js";
+import { BoardRoomsService } from "../src/modules/boards/sync/board-rooms.service.js";
 import {
   InMemoryBoardDocumentStore,
   appOrigin,
@@ -68,13 +76,14 @@ function join(cookie = sessionCookie) {
 it("не пускает без сессии и с чужого Origin", async () => {
   await start();
 
-  for (const socket of [
-    open(),
-    open(sessionCookie, "https://other.example.test"),
-  ]) {
-    await expect(next<Error>(socket, "connect_error")).resolves.toBeInstanceOf(
-      Error,
-    );
+  const errors = await Promise.all(
+    [open(), open(sessionCookie, "https://other.example.test")].map((socket) =>
+      next<Error>(socket, "connect_error"),
+    ),
+  );
+
+  for (const error of errors) {
+    expect(error).toBeInstanceOf(Error);
   }
 });
 
@@ -450,4 +459,224 @@ it("пускает браузер без Origin по Sec-Fetch-Site и откл�
 
   await expect(connectWith("same-origin")).resolves.toBe("connected");
   await expect(connectWith("cross-site")).resolves.toBe("Нет доступа");
+});
+
+it("отключает сокет, который слишком часто входит на доску", async () => {
+  await start();
+  const socket = await connect();
+  const document = new Y.Doc();
+
+  const closed = next<string>(socket, "apeiro:error");
+  for (let index = 0; index < 10; index += 1) {
+    socket.emit(
+      "apeiro:sync",
+      {
+        roomId: boardId,
+        clientId: document.clientID,
+        update: Y.encodeStateAsUpdate(document),
+      },
+      () => undefined,
+    );
+  }
+
+  await expect(closed).resolves.toBe("Слишком много входов на доску");
+  await vi.waitFor(() => expect(socket.connected).toBe(false));
+});
+
+it("не отвечает успехом на вход, правку из которого не сохранили", async () => {
+  const { store } = await start();
+  store.failAppend = true;
+  const document = new Y.Doc();
+  document.getMap("elements").set("sticky", "Идея");
+
+  await expect(sync(await connect(), document)).resolves.toEqual({
+    ok: false,
+    error: "Доска недоступна",
+  });
+});
+
+it("после неудачного первого входа освобождает клиент документа и канал", async () => {
+  await start(undefined, "viewer");
+  const owner = await join();
+  const offline = new Y.Doc();
+  offline.getMap("elements").set("sticky", "Офлайн");
+  const rejected = await connect(guestCookie);
+
+  await expect(sync(rejected, offline)).resolves.toMatchObject({ ok: false });
+
+  const heard = silence(rejected, "apeiro:update");
+  owner.document.getMap("elements").set("sticky", "Идея");
+  await expect(heard).resolves.toBe(true);
+
+  const retry = new Y.Doc();
+  retry.clientID = offline.clientID;
+  await expect(sync(await connect(guestCookie), retry)).resolves.toMatchObject({
+    ok: true,
+  });
+});
+
+it("не пускает на доску, доступ к которой закрыли во время входа", async () => {
+  const { app } = await start();
+  const boards = app.get(BoardsService);
+  const getAccess = boards.getAccess.bind(boards);
+  vi.spyOn(boards, "getAccess")
+    .mockImplementationOnce(getAccess)
+    .mockRejectedValueOnce(new NotFoundException("Доска не найдена"));
+  const socket = await connect();
+
+  await expect(sync(socket, new Y.Doc())).resolves.toEqual({
+    ok: false,
+    error: "Доска не найдена",
+  });
+
+  const writer = await join();
+  const heard = silence(socket, "apeiro:update");
+  writer.document.getMap("elements").set("sticky", "Идея");
+  await expect(heard).resolves.toBe(true);
+});
+
+it("не выгружает доску, пока правка последнего участника не сохранена", async () => {
+  class GatedCompactionStore extends InMemoryBoardDocumentStore {
+    gate = Promise.resolve();
+
+    override async compactJournal() {
+      await this.gate;
+      await super.compactJournal();
+    }
+  }
+  const store = new GatedCompactionStore();
+  const { app } = await start(store);
+  const rooms = app.get(BoardRoomsService);
+  const left = vi.spyOn(rooms, "leave");
+  const applied = vi.spyOn(rooms, "applyClientUpdate");
+  const first = await join();
+  let open = () => {};
+  store.gate = new Promise((resolve) => {
+    open = resolve;
+  });
+  first.socket.disconnect();
+  await vi.waitFor(() => expect(left).toHaveBeenCalledTimes(1));
+
+  const socket = await connect();
+  const document = new Y.Doc();
+  document.getMap("elements").set("sticky", "Идея");
+  socket.emit(
+    "apeiro:sync",
+    {
+      roomId: boardId,
+      clientId: document.clientID,
+      update: Y.encodeStateAsUpdate(document),
+    },
+    () => undefined,
+  );
+  await vi.waitFor(() => expect(applied).toHaveBeenCalledTimes(2));
+  socket.disconnect();
+  await vi.waitFor(() => expect(left).toHaveBeenCalledTimes(2));
+  open();
+
+  await vi.waitFor(() => expect(store.compactions).toBe(2));
+  const saved = new Y.Doc();
+  Y.applyUpdate(saved, (await store.load()).state!);
+  expect(saved.getMap("elements").get("sticky")).toBe("Идея");
+});
+
+it("закрывает сокеты удалённой доски, даже если другие серверы не ответили", async () => {
+  await start();
+  const { socket } = await join();
+  const operator: BroadcastOperator<DefaultEventsMap, unknown> =
+    Object.getPrototypeOf(new Server().to("probe"));
+  const fetchSockets: unknown = Reflect.get(operator, "fetchSockets");
+  vi.spyOn(operator, "fetchSockets").mockImplementation(function (
+    this: typeof operator,
+  ) {
+    const flags: unknown = Reflect.get(this, "flags");
+    const local =
+      typeof flags === "object" &&
+      flags !== null &&
+      Reflect.get(flags, "local") === true;
+    return local && typeof fetchSockets === "function"
+      ? Reflect.apply(fetchSockets, this, [])
+      : Promise.reject(new Error("timeout reached"));
+  });
+  const closed = next<string>(socket, "apeiro:error");
+
+  const response = await fetch(`${app!.url}/boards/${boardId}`, {
+    method: "DELETE",
+    headers: { Origin: appOrigin, Cookie: sessionCookie },
+  });
+
+  expect(response.status).toBe(204);
+  await expect(closed).resolves.toBe("Доску удалили");
+});
+
+it("отклоняет правку, после которой документ доски больше лимита", async () => {
+  const { store } = await start();
+  const { socket, document } = await join();
+  const elements = document.getMap("apeiro:elements");
+
+  elements.set("first", "x".repeat(5 * 1024 * 1024));
+  await vi.waitFor(() => expect(store.journal).toHaveLength(1));
+  const rejected = next<string>(socket, "apeiro:error");
+  elements.set("second", "y".repeat(5 * 1024 * 1024));
+
+  await expect(rejected).resolves.toBe("Доска слишком большая");
+  expect(store.journal).toHaveLength(1);
+});
+
+it("отключает сокет, у которого копится слишком много необработанных правок", async () => {
+  const { app } = await start();
+  const { socket } = await join();
+  vi.spyOn(app.get(BoardsService), "getAccess").mockReturnValue(
+    new Promise(() => undefined),
+  );
+
+  const closed = next<string>(socket, "apeiro:error");
+  for (let index = 0; index < 4; index += 1) {
+    socket.emit("apeiro:update", new Uint8Array(6 * 1024 * 1024));
+  }
+
+  await expect(closed).resolves.toBe("Слишком много изменений");
+  await vi.waitFor(() => expect(socket.connected).toBe(false));
+});
+
+it("не публикует присутствие участника, доступ которого закрыли", async () => {
+  const { app } = await start(undefined, "viewer");
+  const owner = await join();
+  const guest = await join(guestCookie);
+  vi.spyOn(app.get(BoardsService), "getAccess").mockRejectedValue(
+    new NotFoundException("Доска не найдена"),
+  );
+  const now = Date.now();
+  vi.spyOn(Date, "now").mockReturnValue(now + 11_000);
+  const presence = new Awareness(guest.document);
+  presence.setLocalState({ cursor: { x: 1, y: 2 } });
+
+  const heard = silence(owner.socket, "apeiro:awareness", 300);
+  const closed = next<string>(guest.socket, "apeiro:error");
+  guest.socket.emit(
+    "apeiro:awareness",
+    encodeAwarenessUpdate(presence, [guest.document.clientID]),
+  );
+
+  await expect(closed).resolves.toBe("Доска не найдена");
+  await expect(heard).resolves.toBe(true);
+  await vi.waitFor(() => expect(guest.socket.connected).toBe(false));
+});
+
+it("отключает молчащий сокет, доступ которого закрыли", async () => {
+  const { app } = await start();
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+  try {
+    const { socket } = await join();
+    vi.spyOn(app.get(BoardsService), "getAccess").mockRejectedValue(
+      new NotFoundException("Доска не найдена"),
+    );
+
+    const closed = next<string>(socket, "apeiro:error");
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    await expect(closed).resolves.toBe("Доска не найдена");
+  } finally {
+    vi.useRealTimers();
+  }
 });

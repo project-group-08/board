@@ -5,6 +5,18 @@ import { Readable } from "node:stream";
 import { Test } from "@nestjs/testing";
 import { afterEach, expect, it, vi } from "vitest";
 
+const removed = vi.hoisted(() => new Set<string>());
+vi.mock("node:fs/promises", async (original) => {
+  const fs = await original<typeof import("node:fs/promises")>();
+  return {
+    ...fs,
+    rm: async (...args: Parameters<typeof fs.rm>) => {
+      removed.add(String(args[0]));
+      return fs.rm(...args);
+    },
+  };
+});
+
 import { AppModule } from "../src/app.module.js";
 import { FileStorage } from "../src/modules/files/file-storage.js";
 import { PrismaService } from "../src/prisma/prisma.service.js";
@@ -200,6 +212,8 @@ function logoDatabase() {
       },
       updateMany: () => Promise.resolve({ count: 0 }),
     },
+    board: { findMany: () => Promise.resolve([]) },
+    $queryRaw: () => Promise.resolve([]),
   };
 
   return {
@@ -233,6 +247,7 @@ class MemoryStorage extends FileStorage {
 
 async function setup(database: ReturnType<typeof logoDatabase>) {
   vi.stubEnv("APP_URL", origin);
+  vi.stubEnv("REDIS_URL", "");
   const storage = new MemoryStorage();
   const module = await Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(PrismaService)
@@ -254,12 +269,14 @@ async function setup(database: ReturnType<typeof logoDatabase>) {
     ) => {
       const { as = ownerId, withOrigin = true, ...rest } = init;
       database.state.userId = as;
+      const headers = new Headers(rest.headers);
+      headers.set("Cookie", `tabula_access=${accessToken}`);
+      if (withOrigin) {
+        headers.set("Origin", origin);
+      }
       return fetch(`${url}${path.startsWith("/api") ? "" : "/api"}${path}`, {
         ...rest,
-        headers: {
-          Cookie: `tabula_access=${accessToken}`,
-          ...(withOrigin ? { Origin: origin } : {}),
-        },
+        headers,
       });
     },
   };
@@ -310,10 +327,16 @@ it("владелец загружает логотип, участники ви�
   expect(file.status).toBe(200);
   expect(file.headers.get("content-type")).toBe("image/png");
   expect(file.headers.get("x-content-type-options")).toBe("nosniff");
-  expect(file.headers.get("cache-control")).toContain("immutable");
+  expect(file.headers.get("cache-control")).toBe("private, no-cache");
+  const etag = file.headers.get("etag")!;
+  expect(etag).toBe(`"${logoUrl.split("/").at(-1)}"`);
   expect(new Uint8Array(await file.arrayBuffer())).toEqual(png);
   expect([...database.assets.values()]).toMatchObject([{ status: "ready" }]);
 
+  const revalidate = (as: number) =>
+    app!.request(logoUrl, { as, headers: { "If-None-Match": etag } });
+  expect((await revalidate(viewerId)).status).toBe(304);
+  expect((await revalidate(strangerId)).status).toBe(404);
   expect((await app.request(logoUrl, { as: strangerId })).status).toBe(404);
 });
 
@@ -419,6 +442,21 @@ it("менять логотип может только владелец общ�
   expect(database.assets.size).toBe(0);
 });
 
+it("убирает файл нового логотипа, если не удалось его записать в пространство", async () => {
+  const database = logoDatabase();
+  app = await setup(database);
+  database.$transaction = () => Promise.reject(new Error("База недоступна"));
+
+  const response = await app.request(`/workspaces/${teamId}/logo`, {
+    method: "PUT",
+    body: logoForm(png, "image/png"),
+  });
+
+  expect(response.status).toBe(500);
+  expect(app.storage.files.size).toBe(0);
+  expect([...database.assets.values()]).toMatchObject([{ status: "deleted" }]);
+});
+
 it("удаление пространства убирает и его логотип", async () => {
   const database = logoDatabase();
   app = await setup(database);
@@ -434,4 +472,19 @@ it("удаление пространства убирает и его лого�
   expect(response.status).toBe(204);
   expect(app.storage.files.size).toBe(0);
   expect([...database.assets.values()]).toMatchObject([{ status: "deleted" }]);
+});
+
+it("убирает временный файл, если id пространства неверный", async () => {
+  const database = logoDatabase();
+  app = await setup(database);
+  removed.clear();
+
+  const response = await app.request("/workspaces/not-a-uuid/logo", {
+    method: "PUT",
+    body: logoForm(png, "image/png"),
+  });
+
+  expect(response.status).toBe(400);
+  expect(removed.size).toBe(1);
+  expect(database.assets.size).toBe(0);
 });

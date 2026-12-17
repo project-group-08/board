@@ -127,20 +127,39 @@ it("переименовывает доску и обрезает пробелы
   expect(await response.json()).toMatchObject({ title: "Ретро" });
   expect(database.board.update).toHaveBeenCalledWith(
     expect.objectContaining({
-      where: { id: boardId },
+      where: { id: boardId, deleted_at: null },
       data: { title: "Ретро" },
     }),
   );
 });
 
-it("не даёт наблюдателю переименовать доску", async () => {
-  const database = mockDatabase(guestId, "viewer");
+it.each(["editor", "viewer"] as const)(
+  "не даёт роли %s переименовать чужую доску",
+  async (role) => {
+    const database = mockDatabase(guestId, role);
+    app = await setupBoardApp(database);
+
+    const response = await rename(app.url, { title: "Ретро" });
+
+    expect(response.status).toBe(403);
+    expect(database.board.update).not.toHaveBeenCalled();
+  },
+);
+
+it("не переименовывает доску, которую уже перенесли в корзину", async () => {
+  const database = mockDatabase();
+  const findBoard = database.board.findFirst.getMockImplementation()!;
+  database.board.findFirst.mockImplementationOnce(async (query) => {
+    const row = await findBoard(query);
+    database.boards.set(boardId, { ...row!, deleted_at: new Date() });
+    return row;
+  });
   app = await setupBoardApp(database);
 
   const response = await rename(app.url, { title: "Ретро" });
 
-  expect(response.status).toBe(403);
-  expect(database.board.update).not.toHaveBeenCalled();
+  expect(response.status).toBe(404);
+  expect(database.boards.get(boardId)?.title).toBe("Мозговой штурм: онбординг");
 });
 
 it("отклоняет переименование со стороннего Origin", async () => {
@@ -215,6 +234,18 @@ it("не создаёт вторую доску при повторе запро
   expect([first.status, repeated.status]).toEqual([201, 201]);
   expect(await repeated.json()).toEqual(await first.json());
   expect(database.board.create).toHaveBeenCalledTimes(1);
+});
+
+it("считает повтором запрос с id пространства в верхнем регистре", async () => {
+  app = await setupBoardApp(mockDatabase());
+  const body = { id: randomUUID(), title: "Ретро" };
+  const workspace = workspaceId.toUpperCase();
+
+  const first = await create(body, { workspace });
+  const repeated = await create(body, { workspace });
+
+  expect([first.status, repeated.status]).toEqual([201, 201]);
+  expect(await repeated.json()).toEqual(await first.json());
 });
 
 it("считает повтором и одновременный запрос, упёршийся в первичный ключ", async () => {

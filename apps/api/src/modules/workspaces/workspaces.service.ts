@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Inject,
@@ -10,6 +11,7 @@ import {
   PayloadTooLargeException,
   UnsupportedMediaTypeException,
 } from "@nestjs/common";
+import { WorkspaceIdSchema } from "@tabula/contracts/common";
 import {
   UploadWorkspaceLogoMetaSchema,
   WorkspaceLogoMimeSchema,
@@ -18,6 +20,7 @@ import {
 
 import type { Prisma } from "../../generated/prisma/client.js";
 import { PrismaService } from "../../prisma/prisma.service.js";
+import { BoardAccessNotifier } from "../boards/access/board-access.notifier.js";
 import { AssetsService } from "../files/assets.service.js";
 import { matchesSignature } from "../files/file-signature.js";
 import { FileStorage } from "../files/file-storage.js";
@@ -31,6 +34,7 @@ export class WorkspacesService {
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(FileStorage) private readonly storage: FileStorage,
     @Inject(AssetsService) private readonly assets: AssetsService,
+    @Inject(BoardAccessNotifier) private readonly notifier: BoardAccessNotifier,
   ) {}
 
   async createWorkspace(name: string, userId: number) {
@@ -50,7 +54,7 @@ export class WorkspacesService {
     });
 
     if (!workspace) {
-      return this.explainDenial(id, {
+      return this.explainDenial(id, userId, {
         personal: "Личное пространство нельзя переименовать",
         notOwner: "Нет прав на изменение workspace",
       });
@@ -88,27 +92,37 @@ export class WorkspacesService {
 
   async removeWorkspace(workspaceId: string, userId: number) {
     const where = ownedSharedWorkspace(workspaceId, userId);
-    const removable = await this.prisma.workspace.findFirst({
-      where,
-      select: { logo: { select: { id: true, path: true } } },
-    });
-    const count = await this.prisma.$transaction(async (tx) => {
+    const removed = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM workspaces WHERE id = ${workspaceId}::uuid FOR UPDATE`;
+      const removable = await tx.workspace.findFirst({
+        where,
+        select: { logo: { select: { id: true, path: true } } },
+      });
+      if (!removable) return null;
+      const boards = await tx.board.findMany({
+        where: { workspace_id: workspaceId },
+        select: { id: true },
+      });
       await tx.asset.updateMany({
         where: { board: { workspace: where } },
         data: { board_id: null, status: "deleting", deleted_at: new Date() },
       });
       const deleted = await tx.workspace.deleteMany({ where });
-      return deleted.count;
+      return deleted.count === 0
+        ? null
+        : { logo: removable.logo, boardIds: boards.map(({ id }) => id) };
     });
 
-    if (count === 0) {
-      return this.explainDenial(workspaceId, {
+    if (!removed) {
+      return this.explainDenial(workspaceId, userId, {
         personal: "Личное пространство нельзя удалить",
         notOwner: "Нет прав на удаление workspace",
       });
     }
-
-    if (removable?.logo) await this.assets.forget(removable.logo);
+    await Promise.all(
+      removed.boardIds.map((id) => this.notifier.boardDeleted(id)),
+    );
+    if (removed.logo) await this.assets.forget(removed.logo);
   }
 
   async getWorkspaceMembers(workspaceId: string, userId: number) {
@@ -145,6 +159,9 @@ export class WorkspacesService {
     file: UploadedFile,
   ): Promise<WorkspaceLogo> {
     try {
+      if (!WorkspaceIdSchema.safeParse(workspaceId).success) {
+        throw new BadRequestException("Validation failed (uuid is expected)");
+      }
       const workspace = await this.requireLogoEditor(workspaceId, userId);
       const meta = await checkLogo(file);
       const id = randomUUID();
@@ -162,21 +179,26 @@ export class WorkspacesService {
       );
 
       const previous = workspace.logo;
-      const replaced = await this.prisma.$transaction(async (tx) => {
-        const { count } = await tx.workspace.updateMany({
-          where: { id: workspaceId, logo_asset_id: previous?.id ?? null },
-          data: { logo_asset_id: id, updated_at: new Date() },
-        });
-        if (count === 0) return false;
-        await tx.asset.update({ where: { id }, data: { status: "ready" } });
-        if (previous) {
-          await tx.asset.update({
-            where: { id: previous.id },
-            data: { status: "deleting", deleted_at: new Date() },
+      const replaced = await this.prisma
+        .$transaction(async (tx) => {
+          const { count } = await tx.workspace.updateMany({
+            where: { id: workspaceId, logo_asset_id: previous?.id ?? null },
+            data: { logo_asset_id: id, updated_at: new Date() },
           });
-        }
-        return true;
-      });
+          if (count === 0) return false;
+          await tx.asset.update({ where: { id }, data: { status: "ready" } });
+          if (previous) {
+            await tx.asset.update({
+              where: { id: previous.id },
+              data: { status: "deleting", deleted_at: new Date() },
+            });
+          }
+          return true;
+        })
+        .catch(async (error: unknown) => {
+          await this.assets.discard({ id, path });
+          throw error;
+        });
 
       if (!replaced) {
         await this.assets.discard({ id, path });
@@ -225,10 +247,11 @@ export class WorkspacesService {
 
   private async explainDenial(
     workspaceId: string,
+    userId: number,
     messages: { personal: string; notOwner: string },
   ): Promise<never> {
     const workspace = await this.prisma.workspace.findUnique({
-      where: { id: workspaceId },
+      where: { id: workspaceId, members: { some: { user_id: userId } } },
       select: { id: true, personal_user_id: true },
     });
 

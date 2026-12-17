@@ -98,7 +98,13 @@ export class BoardsService {
       user,
       board.workspace_id,
       { id: body.id, title: body.title ?? copyTitle(board.title) },
-      async () => (await this.store.load(board.id)).state,
+      async () => {
+        const stored = await this.store.load(board.id);
+        if (!stored.exists) {
+          throw boardNotFound();
+        }
+        return stored.state;
+      },
     );
   }
 
@@ -120,7 +126,9 @@ export class BoardsService {
       workspace_id: workspaceId,
       deleted_at: null,
       ...(createdBy ? { created_by: createdBy } : {}),
-      ...(query.q ? { title: { contains: query.q, mode: "insensitive" } } : {}),
+      ...(query.q
+        ? { title: { contains: likeLiteral(query.q), mode: "insensitive" } }
+        : {}),
       ...(query.changed === "any"
         ? {}
         : { updated_at: { gte: changedSince(query.changed) } }),
@@ -153,11 +161,18 @@ export class BoardsService {
   }
 
   async rename({ board, role }: BoardAccess, title: string): Promise<Board> {
-    const updated = await this.prisma.board.update({
-      where: { id: board.id },
-      data: { title },
-      select: boardSelect,
-    });
+    const updated = await this.prisma.board
+      .update({
+        where: { id: board.id, deleted_at: null },
+        data: { title },
+        select: boardSelect,
+      })
+      .catch((error: unknown) => {
+        throw error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === "P2025"
+          ? boardNotFound()
+          : error;
+      });
     this.events.emit(board.id, "board:meta-changed", {
       boardId: board.id,
       title: updated.title,
@@ -243,35 +258,16 @@ export class BoardsService {
   async deleteBoard(
     workspaceId: string,
     boardId: string,
-    userId: number,
+    user: UserSummary,
   ): Promise<void> {
-    const { count } = await this.prisma.board.updateMany({
-      where: {
-        id: boardId,
-        workspace_id: workspaceId,
-        deleted_at: null,
-        workspace: {
-          is: {
-            members: { some: { user_id: userId, role: { in: ["owner"] } } },
-          },
-        },
-      },
-      data: { deleted_at: new Date() },
-    });
-
-    if (count > 0) {
-      await this.notifier.boardDeleted(boardId);
-      return;
+    const access = await this.getAccess(user, boardId);
+    if (access.board.workspace_id !== workspaceId.toLowerCase()) {
+      throw boardNotFound();
     }
-
-    const membership = await this.findMembership(workspaceId, userId);
-    if (!membership) {
-      throw new NotFoundException("Workspace не найден");
-    }
-    if (membership.role === "viewer") {
+    if (access.role !== "owner") {
       throw new ForbiddenException("Нет прав удалять доски");
     }
-    throw boardNotFound();
+    await this.moveToTrash(access);
   }
 
   // Документ читаем, только когда доски с этим id ещё нет: повтор запроса его не грузит.
@@ -338,7 +334,7 @@ export class BoardsService {
   ) {
     const same =
       board.created_by === user.id &&
-      board.workspace_id === workspaceId &&
+      board.workspace_id === workspaceId.toLowerCase() &&
       board.deleted_at === null;
     if (!same) {
       throw new ConflictException("Доска с таким id уже есть");
@@ -424,6 +420,10 @@ function nextCursor(rows: { id: string }[], page: { id: string }[]) {
   return rows.length > page.length ? (page.at(-1)?.id ?? null) : null;
 }
 
+function likeLiteral(text: string) {
+  return text.replace(/[\\%_]/g, "\\$&");
+}
+
 function boardNotFound() {
   return new NotFoundException("Доска не найдена");
 }
@@ -440,7 +440,14 @@ const COPY_SUFFIX = " (копия)";
 
 export function copyTitle(title: string) {
   const max = BOARD_TITLE_MAX_LENGTH - COPY_SUFFIX.length;
-  return `${title.length > max ? title.slice(0, max).trimEnd() : title}${COPY_SUFFIX}`;
+  const cut =
+    title.length > max
+      ? title
+          .slice(0, max)
+          .replace(/[\uD800-\uDBFF]$/, "")
+          .trimEnd()
+      : title;
+  return `${cut}${COPY_SUFFIX}`;
 }
 
 export function toBoard(board: BoardRecord, role: BoardRole): Board {

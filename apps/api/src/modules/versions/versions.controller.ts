@@ -1,5 +1,3 @@
-import type { ServerResponse } from "node:http";
-
 import {
   Controller,
   Get,
@@ -10,7 +8,6 @@ import {
   Param,
   Post,
   Query,
-  Res,
   StandardSchemaValidationPipe,
   StreamableFile,
   UseGuards,
@@ -63,14 +60,12 @@ export class VersionsController {
 
   @Get(":versionId/snapshot")
   @UseGuards(SessionGuard, BoardAccessGuard)
+  @Header("Cache-Control", "no-store")
   async snapshot(
     @CurrentBoard() access: BoardAccess,
     @Param("versionId", versionIdParam) versionId: string,
-    @Res({ passthrough: true }) response: ServerResponse,
   ) {
     const snapshot = await this.versions.snapshot(access, versionId);
-
-    response.setHeader("Cache-Control", "private, max-age=31536000, immutable");
     return new StreamableFile(snapshot, { type: "application/octet-stream" });
   }
 

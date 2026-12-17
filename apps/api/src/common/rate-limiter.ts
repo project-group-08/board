@@ -1,6 +1,6 @@
 export class RateLimiter {
   private tokens: number;
-  private updatedAt = Date.now();
+  private updatedAt = performance.now();
 
   constructor(
     private readonly perSecond: number,
@@ -10,7 +10,7 @@ export class RateLimiter {
   }
 
   take() {
-    const now = Date.now();
+    const now = performance.now();
     this.tokens = Math.min(
       this.burst,
       this.tokens + ((now - this.updatedAt) / 1000) * this.perSecond,

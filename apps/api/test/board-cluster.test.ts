@@ -24,6 +24,7 @@ import {
   connectSocket,
   joinBoard,
   next,
+  sync,
 } from "./board-sockets.js";
 
 // Два инстанса API в одном процессе с общим Redis и общей «базой». Нужен живой Redis
@@ -172,6 +173,34 @@ describe.skipIf(!redisAvailable)("несколько инстансов API", ()
     expect(late.document.getMap("apeiro:elements").get("sticky")).toBe(
       "Из базы",
     );
+    await vi.waitFor(() =>
+      expect(right.document.getMap("apeiro:elements").get("sticky")).toBe(
+        "Из базы",
+      ),
+    );
     expect(first).toBeDefined();
+  });
+
+  it("пускает наблюдателя с правкой, которая есть в базе, но не дошла до инстанса", async () => {
+    const store = new InMemoryBoardDocumentStore();
+    apps = [
+      await setupBoardApp(mockDatabase(ownerId, "viewer"), store, redisUrl),
+      await setupBoardApp(mockDatabase(ownerId, "viewer"), store, redisUrl),
+    ];
+    const [, second] = apps;
+    const owner = await joinBoard(second!.origin);
+    const lost = new Y.Doc();
+    Y.applyUpdate(lost, Y.encodeStateAsUpdate(owner.document));
+    lost.getMap("apeiro:elements").set("sticky", "Из базы");
+    await store.appendUpdate(
+      boardId,
+      Y.encodeStateAsUpdate(lost, Y.encodeStateVector(owner.document)),
+    );
+
+    const viewer = new Y.Doc();
+    Y.applyUpdate(viewer, (await store.load()).state!);
+    const socket = await connectSocket(second!.origin, guestCookie);
+
+    await expect(sync(socket, viewer)).resolves.toMatchObject({ ok: true });
   });
 });

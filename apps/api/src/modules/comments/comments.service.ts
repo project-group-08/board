@@ -6,7 +6,7 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import { canEditBoard } from "@tabula/contracts/common";
+import { type BoardRole, canEditBoard } from "@tabula/contracts/common";
 import type {
   CommentThread,
   CreateCommentMessage,
@@ -26,6 +26,8 @@ const threadInclude = {
   creator: author,
   messages: { orderBy: { created_at: "asc" }, include: { author } },
 } as const;
+
+const COMMENT_PERMISSION = "board.comment.create";
 
 type ThreadRecord = Prisma.CommentThreadGetPayload<{
   include: typeof threadInclude;
@@ -48,9 +50,10 @@ export class CommentsService {
   }
 
   async create(
-    { board, user }: BoardAccess,
+    { board, user, role }: BoardAccess,
     body: CreateCommentThread,
   ): Promise<CommentThread> {
+    await this.requireCommentPermission(role);
     const existing = await this.findThread(body.id);
     if (existing) {
       return this.sameBoard(existing, board.id);
@@ -79,13 +82,15 @@ export class CommentsService {
       });
       return this.publish(thread);
     } catch (error) {
-      const raced =
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === "P2002"
-          ? await this.findThread(body.id)
-          : null;
-      if (!raced) {
+      if (
+        !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+        error.code !== "P2002"
+      ) {
         throw error;
+      }
+      const raced = await this.findThread(body.id);
+      if (!raced) {
+        throw new ConflictException("Сообщение с таким id уже есть");
       }
       return this.sameBoard(raced, board.id);
     }
@@ -96,52 +101,64 @@ export class CommentsService {
     threadId: string,
     body: UpdateCommentThread,
   ): Promise<CommentThread> {
-    const thread = await this.requireThread(board.id, threadId);
+    const result = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM comment_threads WHERE id = ${threadId}::uuid FOR UPDATE`;
+      const thread = await tx.commentThread.findUnique({
+        where: { id: threadId },
+        include: threadInclude,
+      });
+      if (!thread || thread.board_id !== board.id) {
+        throw new NotFoundException("Ветка не найдена");
+      }
 
-    if (!canEditBoard(role) && thread.created_by !== user.id) {
-      throw new ForbiddenException("Можно менять только свою ветку");
-    }
+      if (!canEditBoard(role) && thread.created_by !== user.id) {
+        throw new ForbiddenException("Можно менять только свою ветку");
+      }
 
-    const { resolved, anchor } = body;
-    const resolvedChanged =
-      resolved !== undefined && (thread.resolved_at !== null) !== resolved;
-    const anchorChanged =
-      anchor !== undefined &&
-      (anchor.elementId !== thread.element_id ||
-        anchor.dx !== thread.dx ||
-        anchor.dy !== thread.dy ||
-        anchor.x !== thread.x ||
-        anchor.y !== thread.y);
+      const { resolved, anchor } = body;
+      const resolvedChanged =
+        resolved !== undefined && (thread.resolved_at !== null) !== resolved;
+      const anchorChanged =
+        anchor !== undefined &&
+        (anchor.elementId !== thread.element_id ||
+          anchor.dx !== thread.dx ||
+          anchor.dy !== thread.dy ||
+          anchor.x !== thread.x ||
+          anchor.y !== thread.y);
 
-    if (!resolvedChanged && !anchorChanged) {
-      return toThread(thread);
-    }
+      if (!resolvedChanged && !anchorChanged) {
+        return { thread, changed: false };
+      }
 
-    const updated = await this.prisma.commentThread.update({
-      where: { id: thread.id },
-      data: {
-        ...(resolvedChanged &&
-          (resolved
-            ? {
-                resolved_at: new Date(),
-                resolved_by: user.id,
-              }
-            : {
-                resolved_at: null,
-                resolved_by: null,
-              })),
-        ...(anchorChanged && {
-          element_id: anchor.elementId,
-          dx: anchor.dx,
-          dy: anchor.dy,
-          x: anchor.x,
-          y: anchor.y,
-        }),
-      },
-      include: threadInclude,
+      const updated = await tx.commentThread.update({
+        where: { id: thread.id },
+        data: {
+          ...(resolvedChanged &&
+            (resolved
+              ? {
+                  resolved_at: new Date(),
+                  resolved_by: user.id,
+                }
+              : {
+                  resolved_at: null,
+                  resolved_by: null,
+                })),
+          ...(anchorChanged && {
+            element_id: anchor.elementId,
+            dx: anchor.dx,
+            dy: anchor.dy,
+            x: anchor.x,
+            y: anchor.y,
+          }),
+        },
+        include: threadInclude,
+      });
+      return { thread: updated, changed: true };
     });
 
-    return this.publish(updated);
+    return result.changed
+      ? this.publish(result.thread)
+      : toThread(result.thread);
   }
 
   async deleteThread({ board, user }: BoardAccess, threadId: string) {
@@ -167,10 +184,11 @@ export class CommentsService {
   }
 
   async reply(
-    { board, user }: BoardAccess,
+    { board, user, role }: BoardAccess,
     threadId: string,
     body: CreateCommentMessage,
   ): Promise<CommentThread> {
+    await this.requireCommentPermission(role);
     const thread = await this.requireThread(board.id, threadId);
     if (hasMessage(thread, body.id)) {
       return toThread(thread);
@@ -193,6 +211,15 @@ export class CommentsService {
         },
       });
     } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === "P2003"
+      ) {
+        await this.requireThread(board.id, threadId);
+        throw new BadRequestException(
+          "Ответить можно только на сообщение этой ветки",
+        );
+      }
       if (
         !(error instanceof Prisma.PrismaClientKnownRequestError) ||
         error.code !== "P2002"
@@ -222,13 +249,20 @@ export class CommentsService {
       return toThread(thread);
     }
 
-    await this.prisma.commentMessage.update({
-      where: { id: message.id },
-      data: {
-        text: body.text,
-        edited_at: new Date(),
-      },
-    });
+    await this.prisma.commentMessage
+      .update({
+        where: { id: message.id },
+        data: {
+          text: body.text,
+          edited_at: new Date(),
+        },
+      })
+      .catch((error: unknown) => {
+        throw error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === "P2025"
+          ? new NotFoundException("Сообщение не найдено")
+          : error;
+      });
     return this.publish(await this.requireThread(board.id, threadId));
   }
 
@@ -254,6 +288,21 @@ export class CommentsService {
     });
 
     return this.publish(await this.requireThread(board.id, threadId));
+  }
+
+  private async requireCommentPermission(role: BoardRole) {
+    const granted = await this.prisma.rolePermission.findUnique({
+      where: {
+        role_code_permission_code: {
+          role_code: role,
+          permission_code: COMMENT_PERMISSION,
+        },
+      },
+      select: { role_code: true },
+    });
+    if (!granted) {
+      throw new ForbiddenException("Нет прав на комментарии");
+    }
   }
 
   private findThread(threadId: string): Promise<ThreadRecord | null> {
