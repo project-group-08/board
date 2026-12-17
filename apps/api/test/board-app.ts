@@ -234,12 +234,14 @@ export function mockDatabase(
     where,
     data,
   }: {
-    where: { id: string; deleted_at?: null };
+    where: { id: string; workspace_id?: string; deleted_at?: null };
     data: Partial<Pick<BoardRow, "title" | "deleted_at" | "deleted_by">>;
   }) => {
     const current = boards.get(where.id);
     if (
       !current ||
+      (where.workspace_id !== undefined &&
+        current.workspace_id !== where.workspace_id) ||
       (where.deleted_at === null && current.deleted_at !== null)
     ) {
       return Promise.reject(notFound());
