@@ -15,6 +15,12 @@ export class ElementLimitError extends BoardSyncError {
   }
 }
 
+export class DocumentLimitError extends BoardSyncError {
+  constructor() {
+    super("Доска слишком большая");
+  }
+}
+
 export function clientMessage(error: unknown): string {
   if (error instanceof BoardSyncError) return error.message;
   if (error instanceof NotFoundException) return "Доска не найдена";

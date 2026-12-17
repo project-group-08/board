@@ -2,9 +2,11 @@ import { Inject, Injectable } from "@nestjs/common";
 import { compactUpdates } from "@tabula/board-doc";
 import * as Y from "yjs";
 
+import { Prisma } from "../../../generated/prisma/client.js";
 import { PrismaService } from "../../../prisma/prisma.service.js";
 
 export type StoredBoardDocument = {
+  exists: boolean;
   state: Uint8Array | null;
   journalLength: number;
   lastVersionAt: Date | null;
@@ -69,27 +71,32 @@ export class PrismaBoardDocumentStore extends BoardDocumentStore {
   }
 
   async load(boardId: string): Promise<StoredBoardDocument> {
-    const [board, updates, version] = await Promise.all([
-      this.prisma.board.findUnique({
-        where: { id: boardId },
-        select: { snapshot: true },
-      }),
-      this.prisma.boardUpdate.findMany({
-        where: { board_id: boardId },
-        orderBy: { id: "asc" },
-        select: { data: true },
-      }),
-      this.prisma.boardVersion.findFirst({
-        where: { board_id: boardId },
-        orderBy: { created_at: "desc" },
-        select: { created_at: true },
-      }),
-    ]);
+    const [board, updates, version] = await this.prisma.$transaction(
+      (tx) =>
+        Promise.all([
+          tx.board.findUnique({
+            where: { id: boardId },
+            select: { snapshot: true },
+          }),
+          tx.boardUpdate.findMany({
+            where: { board_id: boardId },
+            orderBy: { id: "asc" },
+            select: { data: true },
+          }),
+          tx.boardVersion.findFirst({
+            where: { board_id: boardId },
+            orderBy: { created_at: "desc" },
+            select: { created_at: true },
+          }),
+        ]),
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
     const parts = [board?.snapshot, ...updates.map(({ data }) => data)].filter(
       (part): part is Uint8Array<ArrayBuffer> => part != null,
     );
 
     return {
+      exists: board !== null,
       state: parts.length > 0 ? Y.mergeUpdates(parts) : null,
       journalLength: updates.length,
       lastVersionAt: version?.created_at ?? null,
@@ -97,9 +104,15 @@ export class PrismaBoardDocumentStore extends BoardDocumentStore {
   }
 
   async appendUpdate(boardId: string, update: Uint8Array) {
-    await this.prisma.boardUpdate.create({
-      data: { board_id: boardId, data: new Uint8Array(update) },
-    });
+    await this.prisma.$transaction([
+      this.prisma.boardUpdate.create({
+        data: { board_id: boardId, data: new Uint8Array(update) },
+      }),
+      this.prisma.board.updateMany({
+        where: { id: boardId },
+        data: { updated_at: new Date() },
+      }),
+    ]);
   }
 
   async compactJournal(boardId: string) {
@@ -108,7 +121,7 @@ export class PrismaBoardDocumentStore extends BoardDocumentStore {
       const [board, updates] = await Promise.all([
         tx.board.findUnique({
           where: { id: boardId },
-          select: { snapshot: true },
+          select: { snapshot: true, updated_at: true },
         }),
         tx.boardUpdate.findMany({
           where: { board_id: boardId },
@@ -127,7 +140,10 @@ export class PrismaBoardDocumentStore extends BoardDocumentStore {
           ...updates.map(({ data }) => data),
         ]),
       );
-      await tx.board.update({ where: { id: boardId }, data: { snapshot } });
+      await tx.board.update({
+        where: { id: boardId },
+        data: { snapshot, updated_at: board.updated_at },
+      });
       await tx.boardUpdate.deleteMany({
         where: { board_id: boardId, id: { lte: last.id } },
       });

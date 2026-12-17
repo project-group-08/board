@@ -214,6 +214,6 @@ export class WorkspacesController {
     @Param("workspaceId", ParseUUIDPipe) workspaceId: string,
     @Param("boardId", ParseUUIDPipe) boardId: string,
   ) {
-    return this.boards.deleteBoard(workspaceId, boardId, user.id);
+    return this.boards.deleteBoard(workspaceId, boardId, toUserSummary(user));
   }
 }

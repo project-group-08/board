@@ -1,6 +1,12 @@
 import type { IncomingHttpHeaders } from "node:http";
 
-import { Inject, Injectable, Logger } from "@nestjs/common";
+import {
+  ForbiddenException,
+  HttpException,
+  Inject,
+  Injectable,
+  Logger,
+} from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import type { UserSummary } from "@tabula/contracts/common";
 
@@ -9,7 +15,11 @@ import { ACCESS_COOKIE, readSessionCookie } from "./session-cookies.js";
 import { SessionService } from "./session.service.js";
 
 // id сессии строкой: данные сокета не должны содержать bigint.
-export type SocketUserData = { user: UserSummary; sessionId: string };
+export type SocketUserData = {
+  user: UserSummary;
+  sessionId: string;
+  sessionExpiresAt: number;
+};
 
 type HandshakeSocket = {
   handshake: { headers: IncomingHttpHeaders };
@@ -36,15 +46,14 @@ export class SocketAuthenticator {
     @Inject(ConfigService) private readonly config: ConfigService,
     @Inject(SessionService) private readonly sessions: SessionService,
   ) {
-    this.checkEvery = Number(
-      config.get<string>("SOCKET_SESSION_CHECK_MS") ?? SESSION_CHECK_MS,
-    );
+    const checkEvery = Number(config.get<string>("SOCKET_SESSION_CHECK_MS"));
+    this.checkEvery = checkEvery > 0 ? checkEvery : SESSION_CHECK_MS;
   }
 
   async authenticate(headers: IncomingHttpHeaders): Promise<SocketUserData> {
     // CORS у WebSocket не работает, поэтому чужие сайты отсекаем сами.
     if (!fromApp(this.config.get<string>("APP_URL"), headers)) {
-      throw new Error("Недопустимый источник подключения");
+      throw new ForbiddenException("Недопустимый источник подключения");
     }
 
     const session = await this.sessions.requireSession(
@@ -53,6 +62,7 @@ export class SocketAuthenticator {
     return {
       user: toUserSummary(session.user),
       sessionId: session.id.toString(),
+      sessionExpiresAt: session.refresh_expires_at.getTime(),
     };
   }
 
@@ -61,12 +71,20 @@ export class SocketAuthenticator {
   middleware() {
     return (socket: HandshakeSocket, next: (error?: Error) => void) => {
       this.authenticate(socket.handshake.headers).then(
-        ({ user, sessionId }) => {
+        ({ user, sessionId, sessionExpiresAt }) => {
           socket.data.user = user;
           socket.data.sessionId = sessionId;
+          socket.data.sessionExpiresAt = sessionExpiresAt;
           next();
         },
-        () => next(new Error("Нет доступа")),
+        (error: unknown) => {
+          if (!(error instanceof HttpException)) {
+            this.logger.warn(
+              `Не удалось проверить подключение: ${String(error)}`,
+            );
+          }
+          next(new Error("Нет доступа"));
+        },
       );
     };
   }
@@ -79,18 +97,27 @@ export class SocketAuthenticator {
       return;
     }
 
+    let expiresAt = socket.data.sessionExpiresAt ?? 0;
+    const expire = () => {
+      clearInterval(timer);
+      onExpired();
+      socket.disconnect(true);
+    };
     const timer = setInterval(() => {
-      this.sessions.isActive(BigInt(sessionId)).then(
-        (active) => {
-          if (!active) {
-            clearInterval(timer);
-            onExpired();
-            socket.disconnect(true);
+      this.sessions.activeUntil(BigInt(sessionId)).then(
+        (until) => {
+          if (until) {
+            expiresAt = until.getTime();
+          } else {
+            expire();
           }
         },
         (error: unknown) => {
           // База недоступна: не рвём соединения всем сразу, проверим в следующий раз.
           this.logger.warn(`Не удалось проверить сессию: ${String(error)}`);
+          if (Date.now() >= expiresAt) {
+            expire();
+          }
         },
       );
     }, this.checkEvery);

@@ -1,7 +1,9 @@
+import { NotFoundException } from "@nestjs/common";
 import { BOARD_EVENTS_NAMESPACE } from "@tabula/contracts/ws";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { BoardAccessNotifier } from "../src/modules/boards/access/board-access.notifier.js";
+import { BoardsService } from "../src/modules/boards/boards.service.js";
 import {
   appOrigin,
   boardId,
@@ -18,6 +20,7 @@ import {
   joinBoard,
   next,
   openSocket,
+  silence,
 } from "./board-sockets.js";
 
 let app: Awaited<ReturnType<typeof setupBoardApp>> | undefined;
@@ -122,4 +125,60 @@ it("ограничивает частоту подписок", async () => {
     ok: false,
     error: "Слишком много запросов",
   });
+});
+
+function rename(title: string) {
+  return fetch(`${app!.url}/boards/${boardId}`, {
+    method: "PATCH",
+    headers: {
+      Origin: appOrigin,
+      Cookie: sessionCookie,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ title }),
+  });
+}
+
+it("отменяет подписку, если отписка пришла раньше ответа", async () => {
+  const database = mockDatabase();
+  app = await setupBoardApp(database);
+  const socket = await connectSocket(
+    app.origin,
+    sessionCookie,
+    BOARD_EVENTS_NAMESPACE,
+  );
+  const findBoard = database.board.findFirst.getMockImplementation()!;
+  database.board.findFirst.mockImplementation(async (query) => {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    return findBoard(query);
+  });
+
+  const reply = socket
+    .timeout(2000)
+    .emitWithAck("board:subscribe", { boardId });
+  socket.emit("board:unsubscribe", { boardId });
+
+  await expect(reply).resolves.toEqual({
+    ok: false,
+    error: "Подписку отменили",
+  });
+  const heard = silence(socket, "board:meta-changed");
+  expect((await rename("Ретро")).status).toBe(200);
+  await expect(heard).resolves.toBe(true);
+});
+
+it("не подписывает на доску, доступ к которой закрыли во время подписки", async () => {
+  app = await setupBoardApp(mockDatabase());
+  const boards = app.get(BoardsService);
+  const getAccess = boards.getAccess.bind(boards);
+  vi.spyOn(boards, "getAccess")
+    .mockImplementationOnce(getAccess)
+    .mockRejectedValueOnce(new NotFoundException("Доска не найдена"));
+
+  const { socket, result } = await subscribe();
+
+  expect(result).toEqual({ ok: false, error: "Доска не найдена" });
+  const heard = silence(socket, "board:meta-changed");
+  expect((await rename("Ретро")).status).toBe(200);
+  await expect(heard).resolves.toBe(true);
 });

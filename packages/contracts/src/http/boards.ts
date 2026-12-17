@@ -55,7 +55,12 @@ export type BoardListChanged = z.infer<typeof BoardListChangedSchema>;
 
 // Запрос GET /workspaces/:workspaceId/boards. q ищет по названию без учёта регистра.
 export const BoardListQuerySchema = z.object({
-  q: z.string().trim().max(BOARD_TITLE_MAX_LENGTH).optional(),
+  q: z
+    .string()
+    .trim()
+    .max(BOARD_TITLE_MAX_LENGTH)
+    .refine(hasNoNullChar)
+    .optional(),
   filter: BoardListFilterSchema.default("all"),
   sort: BoardListSortSchema.default("updated"),
   changed: BoardListChangedSchema.default("any"),

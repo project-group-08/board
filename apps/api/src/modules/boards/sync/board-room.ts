@@ -19,6 +19,7 @@ export class BoardRoom {
 
   journalLength: number;
   lastVersionAt: number;
+  documentBytes: number;
   closed = false;
 
   readonly unsaved: UnsavedUpdate[] = [];
@@ -40,6 +41,7 @@ export class BoardRoom {
     this.awareness = new Awareness(this.document);
     this.awareness.setLocalState(null);
     this.journalLength = stored.journalLength;
+    this.documentBytes = stored.state?.byteLength ?? 0;
     this.lastVersionAt = stored.lastVersionAt?.getTime() ?? 0;
   }
 
@@ -73,22 +75,26 @@ export class BoardRoom {
     return this.socketByClientId.has(clientId);
   }
 
-  recordEdit(userId: number) {
-    this.editsByUser.set(userId, (this.editsByUser.get(userId) ?? 0) + 1);
+  recordEdit(userId: number, edits = 1) {
+    this.editsByUser.set(userId, (this.editsByUser.get(userId) ?? 0) + edits);
   }
 
   get hasEditsSinceVersion() {
     return this.editsByUser.size > 0;
   }
 
-  versionEditors(): VersionEditor[] {
-    return [...this.editsByUser]
+  takeEdits(): VersionEditor[] {
+    const editors = [...this.editsByUser]
       .map(([userId, edits]) => ({ userId, edits }))
       .sort((a, b) => b.edits - a.edits);
+    this.editsByUser.clear();
+    return editors;
   }
 
-  clearEdits() {
-    this.editsByUser.clear();
+  returnEdits(editors: readonly VersionEditor[]) {
+    for (const { userId, edits } of editors) {
+      this.recordEdit(userId, edits);
+    }
   }
 
   enqueue(task: () => Promise<void>) {

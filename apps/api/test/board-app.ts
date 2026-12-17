@@ -83,13 +83,24 @@ function matchesBoard(row: BoardRow, where: BoardWhere) {
     row.created_by === where.created_by.not
   )
     return false;
-  if (
-    where.title &&
-    !row.title.toLowerCase().includes(where.title.contains.toLowerCase())
-  )
+  if (where.title && !matchesLike(row.title, where.title.contains))
     return false;
   if (where.updated_at && row.updated_at < where.updated_at.gte) return false;
   return true;
+}
+
+function matchesLike(text: string, contains: string) {
+  let pattern = "";
+  for (let index = 0; index < contains.length; index += 1) {
+    const char = contains[index]!;
+    if (char === "%") pattern += ".*";
+    else if (char === "_") pattern += ".";
+    else {
+      const literal = char === "\\" ? (contains[(index += 1)] ?? "") : char;
+      pattern += literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    }
+  }
+  return new RegExp(pattern, "isu").test(text);
 }
 
 function compareBoards(a: BoardRow, b: BoardRow, orderBy: BoardOrder[]) {
@@ -146,7 +157,9 @@ export function mockDatabase(
     where: { workspace_id_user_id: { workspace_id: string; user_id: number } };
   }) => {
     const role =
-      key.workspace_id === workspaceId ? members.get(key.user_id) : undefined;
+      key.workspace_id.toLowerCase() === workspaceId
+        ? members.get(key.user_id)
+        : undefined;
     return Promise.resolve(
       role
         ? {
@@ -210,6 +223,7 @@ export function mockDatabase(
     }
     const row: BoardRow = {
       ...data,
+      workspace_id: data.workspace_id.toLowerCase(),
       created_at: new Date("2026-12-07T12:00:00.000Z"),
       updated_at: new Date("2026-12-07T12:00:00.000Z"),
       deleted_at: null,
@@ -249,10 +263,17 @@ export function mockDatabase(
     where,
     data,
   }: {
-    where: { id: string };
+    where: { id: string; deleted_at?: null };
     data: Partial<Pick<BoardRow, "title" | "deleted_at" | "deleted_by">>;
   }) => {
-    const row = { ...boards.get(where.id)!, ...data };
+    const current = boards.get(where.id);
+    if (
+      !current ||
+      (where.deleted_at === null && current.deleted_at !== null)
+    ) {
+      return Promise.reject(notFound());
+    }
+    const row = { ...current, ...data };
     boards.set(row.id, row);
     return Promise.resolve(row);
   };
@@ -333,11 +354,19 @@ export function mockDatabase(
     return Promise.resolve(
       revokedSessions.has(BigInt(id))
         ? null
-        : { id: BigInt(id), user: userRecord(id) },
+        : {
+            id: BigInt(id),
+            refresh_expires_at: new Date(Date.now() + 60 * 60 * 1000),
+            user: userRecord(id),
+          },
     );
   };
   const findActiveSession = ({ where }: { where: { id: bigint } }) =>
-    Promise.resolve(revokedSessions.has(where.id) ? null : { id: where.id });
+    Promise.resolve(
+      revokedSessions.has(where.id)
+        ? null
+        : { refresh_expires_at: new Date(Date.now() + 60 * 60 * 1000) },
+    );
 
   const deleteBoards = ({
     where,
@@ -410,6 +439,13 @@ export function mockDatabase(
   };
 }
 
+function notFound() {
+  return new Prisma.PrismaClientKnownRequestError("Not found", {
+    code: "P2025",
+    clientVersion: "test",
+  });
+}
+
 // Как Prisma при нарушении первичного ключа.
 function uniqueViolation() {
   return new Prisma.PrismaClientKnownRequestError("Unique", {
@@ -424,6 +460,7 @@ export class InMemoryBoardDocumentStore extends BoardDocumentStore {
   journal: Uint8Array[] = [];
   compactions = 0;
   failAppend = false;
+  exists = true;
   // Новые в конце; listVersions отдаёт их от новых к старым.
   versions: (StoredVersionSnapshot & { editors: VersionEditor[] })[] = [];
 
@@ -432,6 +469,7 @@ export class InMemoryBoardDocumentStore extends BoardDocumentStore {
       (part): part is Uint8Array => part !== null,
     );
     return Promise.resolve({
+      exists: this.exists,
       state: parts.length > 0 ? Y.mergeUpdates(parts) : null,
       journalLength: this.journal.length,
       lastVersionAt: this.versions.at(-1)?.createdAt ?? null,

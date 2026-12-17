@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
 import type { BoardRole } from "@tabula/contracts/common";
 import type {
   BoardEventsClientToServerEvents,
@@ -20,6 +20,7 @@ export const boardEventsChannel = (boardId: string) => `board:${boardId}`;
 
 @Injectable()
 export class BoardEventsService {
+  private readonly logger = new Logger(BoardEventsService.name);
   private namespace: EventsNamespace | undefined;
 
   attach(namespace: EventsNamespace) {
@@ -39,14 +40,25 @@ export class BoardEventsService {
     userId: number,
     role: BoardRole | null,
   ) {
-    const sockets =
-      (await this.namespace?.in(boardEventsChannel(boardId)).fetchSockets()) ??
-      [];
+    const namespace = this.namespace;
+    if (!namespace) {
+      return;
+    }
+    const channel = boardEventsChannel(boardId);
+    const sockets = await namespace
+      .in(channel)
+      .fetchSockets()
+      .catch((error: unknown) => {
+        this.logger.warn(
+          `Не удалось получить подписчиков доски ${boardId} со всех серверов: ${String(error)}`,
+        );
+        return namespace.local.in(channel).fetchSockets();
+      });
     for (const socket of sockets) {
       if (socket.data.user.id === userId) {
         socket.emit("access:changed", { boardId, role });
         if (role === null) {
-          socket.leave(boardEventsChannel(boardId));
+          socket.leave(channel);
         }
       }
     }

@@ -6,11 +6,14 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import {
+  countElements,
+  exceedsDocumentSize,
   exceedsElementLimit,
   hasUnknownItems,
   restoreDocument,
 } from "@tabula/board-doc";
 import {
+  BOARD_DOCUMENT_MAX_BYTES,
   BOARD_ELEMENTS_MAX,
   canEditBoard,
   type BoardRole,
@@ -29,6 +32,7 @@ import { BoardDocumentStore } from "./board-document.store.js";
 import { BoardRoom } from "./board-room.js";
 import {
   BoardSyncError,
+  DocumentLimitError,
   ElementLimitError,
   ReadOnlyBoardError,
 } from "./sync-errors.js";
@@ -46,6 +50,7 @@ const OPEN_ATTEMPTS = 3;
 type RestoreOrigin = { restoredBy: number };
 
 const REMOTE = Symbol("remote");
+const CAUGHT_UP = Symbol("caught-up");
 
 type AwarenessChanges = {
   added: number[];
@@ -134,8 +139,22 @@ export class BoardRoomsService {
     if (exceedsElementLimit(room.document, update, BOARD_ELEMENTS_MAX)) {
       throw new ElementLimitError();
     }
+    if (this.exceedsDocumentLimit(room, update)) {
+      throw new DocumentLimitError();
+    }
 
     Y.applyUpdate(room.document, update, origin);
+  }
+
+  private exceedsDocumentLimit(room: BoardRoom, update: Uint8Array) {
+    if (room.documentBytes + update.byteLength <= BOARD_DOCUMENT_MAX_BYTES) {
+      return false;
+    }
+    room.documentBytes = Y.encodeStateAsUpdate(room.document).byteLength;
+    if (room.documentBytes + update.byteLength <= BOARD_DOCUMENT_MAX_BYTES) {
+      return false;
+    }
+    return exceedsDocumentSize(room.document, update, BOARD_DOCUMENT_MAX_BYTES);
   }
 
   applyClientAwareness(
@@ -148,9 +167,18 @@ export class BoardRoomsService {
     }
   }
 
-  async encodeState(room: BoardRoom): Promise<BoardState> {
+  async syncClient(
+    room: BoardRoom,
+    update: Uint8Array,
+    role: BoardRole,
+    origin: BoardSocket,
+  ): Promise<BoardState> {
     await this.catchUpFromDatabase(room);
+    this.applyClientUpdate(room, update, role, origin);
     await room.settle();
+    if (room.closed) {
+      throw new BoardSyncError("Доска недоступна");
+    }
     return {
       update: Y.encodeStateAsUpdate(room.document),
       awareness: encodeAwarenessUpdate(room.awareness, [
@@ -182,13 +210,7 @@ export class BoardRoomsService {
         continue;
       }
       room.enqueue(async () => {
-        if (
-          this.cluster.enabled ||
-          room.hasEditsSinceVersion ||
-          room.lastVersionAt === 0
-        ) {
-          await this.saveVersion(room);
-        }
+        await this.saveVersion(room);
         const origin: RestoreOrigin = { restoredBy: restoredBy.id };
         restoreDocument(room.document, version.snapshot, origin);
       });
@@ -227,10 +249,20 @@ export class BoardRoomsService {
     reason: string,
     match: (socket: { data: BoardSocket["data"] }) => boolean,
   ) {
-    if (!this.server) {
+    const server = this.server;
+    if (!server) {
       return;
     }
-    const sockets = await this.server.in(boardChannel(boardId)).fetchSockets();
+    const channel = boardChannel(boardId);
+    const sockets = await server
+      .in(channel)
+      .fetchSockets()
+      .catch((error: unknown) => {
+        this.logger.warn(
+          `Не удалось получить сокеты доски ${boardId} со всех серверов: ${String(error)}`,
+        );
+        return server.local.in(channel).fetchSockets();
+      });
     for (const socket of sockets) {
       if (match(socket)) {
         socket.emit("apeiro:error", reason);
@@ -246,7 +278,10 @@ export class BoardRoomsService {
     );
 
     room.document.on("update", (update: Uint8Array, origin: unknown) => {
-      if (origin !== REMOTE) {
+      room.documentBytes += update.byteLength;
+      if (origin === CAUGHT_UP) {
+        this.server?.local.to(room.channel).emit("apeiro:update", update);
+      } else if (origin !== REMOTE) {
         this.persistLocalUpdate(room, update, origin);
       }
     });
@@ -270,34 +305,48 @@ export class BoardRoomsService {
   }
 
   private async flushUnsaved(room: BoardRoom) {
-    const batch = room.unsaved.splice(0);
-    if (batch.length === 0) {
+    const written = await this.writeUnsaved(room);
+    if (!written) {
       return;
     }
-    const merged =
-      batch.length === 1
-        ? batch[0]!.update
-        : Y.mergeUpdates(batch.map(({ update }) => update));
-    await this.store.appendUpdate(room.boardId, merged);
-    room.journalLength += 1;
-
-    for (const { update, origin } of batch) {
-      const author = authorOf(origin);
-      if (author !== undefined) {
-        room.recordEdit(author);
-      }
-      this.toChannelExceptSender(room, origin).emit("apeiro:update", update);
-    }
-    this.forwardToInstances("board:update", room.boardId, merged);
-
-    const restored = batch.some(({ origin }) => isRestore(origin));
-    if (!restored && Date.now() - room.lastVersionAt >= VERSION_INTERVAL_MS) {
+    if (
+      !written.restored &&
+      Date.now() - room.lastVersionAt >= VERSION_INTERVAL_MS
+    ) {
       await this.saveVersion(room, new Date(Date.now() - VERSION_INTERVAL_MS));
     }
     if (room.journalLength >= COMPACT_AFTER) {
       await this.store.compactJournal(room.boardId);
       room.journalLength = 0;
     }
+  }
+
+  private async writeUnsaved(room: BoardRoom) {
+    let written: { restored: boolean } | undefined;
+    while (room.unsaved.length > 0) {
+      const batch = room.unsaved.splice(0);
+      const merged =
+        batch.length === 1
+          ? batch[0]!.update
+          : Y.mergeUpdates(batch.map(({ update }) => update));
+      await this.store.appendUpdate(room.boardId, merged);
+      room.journalLength += 1;
+
+      for (const { update, origin } of batch) {
+        const author = authorOf(origin);
+        if (author !== undefined) {
+          room.recordEdit(author);
+        }
+        this.toChannelExceptSender(room, origin).emit("apeiro:update", update);
+      }
+      this.forwardToInstances("board:update", room.boardId, merged);
+      written = {
+        restored:
+          (written?.restored ?? false) ||
+          batch.some(({ origin }) => isRestore(origin)),
+      };
+    }
+    return written;
   }
 
   private broadcastAwareness(
@@ -323,19 +372,45 @@ export class BoardRoomsService {
 
   private async saveVersion(room: BoardRoom, notAfter?: Date) {
     await this.catchUpFromDatabase(room);
-    const saved = await this.store.saveVersion(
-      room.boardId,
-      Y.encodeStateAsUpdate(room.document),
-      room.versionEditors(),
-      notAfter,
-    );
+    await this.writeUnsaved(room);
+    const snapshot = Y.encodeStateAsUpdate(room.document);
+    const editors = room.takeEdits();
+    let saved = false;
+    try {
+      saved = await this.store.saveVersion(
+        room.boardId,
+        snapshot,
+        editors,
+        notAfter,
+      );
+    } finally {
+      if (!saved) {
+        room.returnEdits(editors);
+      }
+    }
 
-    room.clearEdits();
     room.lastVersionAt = Date.now();
     if (saved) {
       this.events.emit(room.boardId, "board:version-created", {
         boardId: room.boardId,
       });
+    }
+  }
+
+  private async differsFromLastVersion(room: BoardRoom) {
+    const [last] = await this.store.listVersions(room.boardId, undefined, 1);
+    const version = last
+      ? await this.store.loadVersion(room.boardId, last.id)
+      : null;
+    if (!version) {
+      return countElements(room.document) > 0;
+    }
+    const previous = new Y.Doc();
+    try {
+      Y.applyUpdate(previous, version.snapshot);
+      return hasUnknownItems(previous, Y.encodeStateAsUpdate(room.document));
+    } finally {
+      previous.destroy();
     }
   }
 
@@ -345,7 +420,7 @@ export class BoardRoomsService {
     }
     const stored = await this.store.load(room.boardId);
     if (stored.state && !room.closed) {
-      Y.applyUpdate(room.document, stored.state, REMOTE);
+      Y.applyUpdate(room.document, stored.state, CAUGHT_UP);
     }
   }
 
@@ -355,14 +430,14 @@ export class BoardRoomsService {
     }
     room.enqueue(async () => {
       if (
-        room.hasEditsSinceVersion &&
-        (await this.isEmptyOnAllInstances(room))
+        (await this.isEmptyOnAllInstances(room)) &&
+        (room.hasEditsSinceVersion || (await this.differsFromLastVersion(room)))
       ) {
         await this.saveVersion(room);
       }
       await this.store.compactJournal(room.boardId);
       room.journalLength = 0;
-      if (room.empty) {
+      if (room.empty && room.unsaved.length === 0) {
         this.close(room);
       }
     });
