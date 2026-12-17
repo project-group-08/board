@@ -95,6 +95,40 @@ describe("exceedsElementLimit", () => {
     expect(exceedsElementLimit(document, update, ids.length - 1)).toBe(true);
   });
 
+  it("считает новым элементом возврат удалённого ключа", () => {
+    const document = boardWith(["a", "b", "c"]);
+    Y.applyUpdate(
+      document,
+      editOf(document, (elements) => elements.delete("c")),
+    );
+
+    expect(
+      exceedsElementLimit(
+        document,
+        editOf(document, (elements) => {
+          elements.set("c", new Y.Map());
+          elements.set("d", new Y.Map());
+        }),
+        3,
+      ),
+    ).toBe(true);
+  });
+
+  it("считает элементы, которые достроит отложенный апдейт", () => {
+    const document = boardWith(["a", "b"]);
+    const client = new Y.Doc();
+    Y.applyUpdate(client, Y.encodeStateAsUpdate(document));
+    const updates: Uint8Array[] = [];
+    client.on("update", (update: Uint8Array) => updates.push(update));
+    client.getMap(BOARD_ELEMENTS_MAP).set("c", new Y.Map());
+    client.getMap(BOARD_ELEMENTS_MAP).set("d", new Y.Map());
+    const [first, second] = updates;
+    Y.applyUpdate(document, second!);
+
+    expect(document.store.pendingStructs).not.toBeNull();
+    expect(exceedsElementLimit(document, first!, 3)).toBe(true);
+  });
+
   it("не мешает удалять, когда доска уже больше лимита", () => {
     const document = boardWith(["a", "b", "c"]);
 

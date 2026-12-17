@@ -110,4 +110,35 @@ describe("stampAwarenessUpdate", () => {
       stampAwarenessUpdate(bytes.subarray(0, -2), clientId, user, "editor"),
     ).toThrow("Повреждённый апдейт присутствия");
   });
+
+  it("отклоняет clock длиннее безопасного целого, а не зависает", () => {
+    const { clientId } = encode({ "apeiro:board": {} });
+    const id: number[] = [];
+    for (let rest = clientId; ; rest = Math.floor(rest / 128)) {
+      if (rest < 0x80) {
+        id.push(rest);
+        break;
+      }
+      id.push((rest % 128) | 0x80);
+    }
+    const update = (clock: number[]) =>
+      Uint8Array.from([1, ...id, ...clock, 2, 0x7b, 0x7d]);
+
+    expect(() =>
+      stampAwarenessUpdate(
+        update([...Array.from({ length: 8 }, () => 0x80), 0x01]),
+        clientId,
+        user,
+        "editor",
+      ),
+    ).toThrow("Повреждённый апдейт присутствия");
+    expect(() =>
+      stampAwarenessUpdate(
+        update([...Array.from({ length: 147 }, () => 0x80), 0x01]),
+        clientId,
+        user,
+        "editor",
+      ),
+    ).toThrow("Повреждённый апдейт присутствия");
+  });
 });

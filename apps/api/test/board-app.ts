@@ -259,11 +259,19 @@ export function mockDatabase(
     return Promise.resolve(
       revokedSessions.has(BigInt(id))
         ? null
-        : { id: BigInt(id), user: userRecord(id) },
+        : {
+            id: BigInt(id),
+            refresh_expires_at: new Date(Date.now() + 60 * 60 * 1000),
+            user: userRecord(id),
+          },
     );
   };
   const findActiveSession = ({ where }: { where: { id: bigint } }) =>
-    Promise.resolve(revokedSessions.has(where.id) ? null : { id: where.id });
+    Promise.resolve(
+      revokedSessions.has(where.id)
+        ? null
+        : { refresh_expires_at: new Date(Date.now() + 60 * 60 * 1000) },
+    );
 
   const deleteBoards = ({
     where,
@@ -326,6 +334,7 @@ export class InMemoryBoardDocumentStore extends BoardDocumentStore {
   journal: Uint8Array[] = [];
   compactions = 0;
   failAppend = false;
+  exists = true;
   // Новые в конце; listVersions отдаёт их от новых к старым.
   versions: (StoredVersionSnapshot & { editors: VersionEditor[] })[] = [];
 
@@ -334,6 +343,7 @@ export class InMemoryBoardDocumentStore extends BoardDocumentStore {
       (part): part is Uint8Array => part !== null,
     );
     return Promise.resolve({
+      exists: this.exists,
       state: parts.length > 0 ? Y.mergeUpdates(parts) : null,
       journalLength: this.journal.length,
       lastVersionAt: this.versions.at(-1)?.createdAt ?? null,

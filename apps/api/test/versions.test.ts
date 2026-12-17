@@ -68,6 +68,7 @@ it("создаёт версию после первой правки и отда
     { headers: { Cookie: sessionCookie } },
   );
   expect(snapshot.headers.get("content-type")).toBe("application/octet-stream");
+  expect(snapshot.headers.get("cache-control")).toBe("no-store");
   const restored = new Y.Doc();
   Y.applyUpdate(restored, new Uint8Array(await snapshot.arrayBuffer()));
   expect(restored.getMap("apeiro:elements").get("sticky")).toBe("Идея");
@@ -264,4 +265,98 @@ it("отвечает 404 на чужую версию", async () => {
   const response = await restore("11111111-2222-4333-8444-555555555555");
 
   expect(response.status).toBe(404);
+});
+
+it("помнит правки, если плановую версию уже сохранил другой инстанс", async () => {
+  const store = new InMemoryBoardDocumentStore();
+  const version = {
+    author: null,
+    editors: [],
+    snapshot: Y.encodeStateAsUpdate(new Y.Doc()),
+  };
+  store.versions.push({
+    ...version,
+    id: crypto.randomUUID(),
+    createdAt: new Date(Date.now() - 60 * 60 * 1000),
+  });
+  app = await setupBoardApp(mockDatabase(), store);
+  const { socket, document } = await joinBoard(app.origin);
+  store.versions.push({
+    ...version,
+    id: crypto.randomUUID(),
+    createdAt: new Date(),
+  });
+
+  document.getMap("apeiro:elements").set("sticky", "Идея");
+  await vi.waitFor(() => expect(store.journal).toHaveLength(1));
+  socket.disconnect();
+
+  await vi.waitFor(() => expect(store.versions).toHaveLength(3));
+  expect(store.versions.at(-1)!.editors).toEqual([
+    { userId: ownerId, edits: 1 },
+  ]);
+});
+
+it("перед восстановлением сохраняет правки, сделанные до перезапуска сервера", async () => {
+  const store = new InMemoryBoardDocumentStore();
+  await store.saveVersion(
+    boardId,
+    Y.encodeStateAsUpdate(documentWith("Было")),
+    [{ userId: ownerId, edits: 1 }],
+  );
+  const old = store.versions[0]!;
+  const edited = new Y.Doc();
+  Y.applyUpdate(edited, old.snapshot);
+  const before = Y.encodeStateVector(edited);
+  edited.getMap("apeiro:elements").set("sticky", "Стало");
+  store.snapshot = old.snapshot;
+  store.journal.push(Y.encodeStateAsUpdate(edited, before));
+  app = await setupBoardApp(mockDatabase(), store);
+
+  expect((await restore(old.id)).status).toBe(204);
+
+  const beforeRestore = new Y.Doc();
+  Y.applyUpdate(beforeRestore, store.versions[1]!.snapshot);
+  expect(beforeRestore.getMap("apeiro:elements").get("sticky")).toBe("Стало");
+});
+
+it("при уходе последнего участника сохраняет версию с правками, которых нет в последней версии", async () => {
+  const store = new InMemoryBoardDocumentStore();
+  await store.saveVersion(
+    boardId,
+    Y.encodeStateAsUpdate(documentWith("Было")),
+    [],
+  );
+  const edited = new Y.Doc();
+  Y.applyUpdate(edited, store.versions[0]!.snapshot);
+  const before = Y.encodeStateVector(edited);
+  edited.getMap("apeiro:elements").set("sticky", "Стало");
+  store.snapshot = store.versions[0]!.snapshot;
+  store.journal.push(Y.encodeStateAsUpdate(edited, before));
+  app = await setupBoardApp(mockDatabase(ownerId, "viewer"), store);
+
+  const { socket } = await joinBoard(app.origin, guestCookie);
+  socket.disconnect();
+
+  await vi.waitFor(() => expect(store.versions).toHaveLength(2));
+  const last = new Y.Doc();
+  Y.applyUpdate(last, store.versions[1]!.snapshot);
+  expect(last.getMap("apeiro:elements").get("sticky")).toBe("Стало");
+});
+
+it("не сохраняет версию при уходе наблюдателя, если доска не менялась", async () => {
+  const store = new InMemoryBoardDocumentStore();
+  await store.saveVersion(
+    boardId,
+    Y.encodeStateAsUpdate(documentWith("Было")),
+    [],
+  );
+  store.snapshot = store.versions[0]!.snapshot;
+  app = await setupBoardApp(mockDatabase(ownerId, "viewer"), store);
+
+  const { socket } = await joinBoard(app.origin, guestCookie);
+  socket.disconnect();
+
+  await vi.waitFor(() => expect(store.compactions).toBe(1));
+  expect(store.versions).toHaveLength(1);
 });

@@ -444,3 +444,34 @@ it("копирует под заданным названием и обреза�
   expect(title).toHaveLength(255);
   expect(title.endsWith(" (копия)")).toBe(true);
 });
+
+it("не разрезает эмодзи, обрезая название копии", async () => {
+  const database = mockDatabase();
+  const suffix = " (копия)";
+  database.boards.get(boardId)!.title =
+    `${"х".repeat(255 - suffix.length - 1)}😀`;
+  app = await setupBoardApp(database);
+
+  const copied = await request(`/boards/${boardId}/copy`, {
+    method: "POST",
+    body: { id: randomUUID() },
+  });
+
+  const { title } = BoardSchema.parse(await copied.json());
+  expect(title).toBe(`${"х".repeat(255 - suffix.length - 1)}${suffix}`);
+});
+
+it("не создаёт пустую копию, если исходную доску удалили во время копирования", async () => {
+  const database = mockDatabase();
+  const store = new InMemoryBoardDocumentStore();
+  store.exists = false;
+  app = await setupBoardApp(database, store);
+
+  const copied = await request(`/boards/${boardId}/copy`, {
+    method: "POST",
+    body: { id: randomUUID() },
+  });
+
+  expect(copied.status).toBe(404);
+  expect(database.board.create).not.toHaveBeenCalled();
+});

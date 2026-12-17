@@ -98,7 +98,13 @@ export class BoardsService {
       user,
       board.workspace_id,
       { id: body.id, title: body.title ?? copyTitle(board.title) },
-      async () => (await this.store.load(board.id)).state,
+      async () => {
+        const stored = await this.store.load(board.id);
+        if (!stored.exists) {
+          throw boardNotFound();
+        }
+        return stored.state;
+      },
     );
   }
 
@@ -428,7 +434,14 @@ const COPY_SUFFIX = " (копия)";
 
 export function copyTitle(title: string) {
   const max = BOARD_TITLE_MAX_LENGTH - COPY_SUFFIX.length;
-  return `${title.length > max ? title.slice(0, max).trimEnd() : title}${COPY_SUFFIX}`;
+  const cut =
+    title.length > max
+      ? title
+          .slice(0, max)
+          .replace(/[\uD800-\uDBFF]$/, "")
+          .trimEnd()
+      : title;
+  return `${cut}${COPY_SUFFIX}`;
 }
 
 export function toBoard(board: BoardRecord, role: BoardRole): Board {
