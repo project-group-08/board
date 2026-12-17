@@ -82,6 +82,7 @@ export class FilesController {
     })
     fileId: string,
     @Headers("range") rangeHeader: string | undefined,
+    @Headers("if-none-match") ifNoneMatch: string | undefined,
     @Res({ passthrough: true }) response: ServerResponse,
   ) {
     const result = await this.files.read(access, fileId, rangeHeader);
@@ -101,7 +102,13 @@ export class FilesController {
       "Content-Security-Policy",
       "default-src 'none'; sandbox",
     );
-    response.setHeader("Cache-Control", "private, max-age=31536000, immutable");
+    response.setHeader("Cache-Control", "private, no-cache");
+    response.setHeader("ETag", `"${file.id}"`);
+    if (ifNoneMatch === `"${file.id}"`) {
+      stream.destroy();
+      response.statusCode = HttpStatus.NOT_MODIFIED;
+      return;
+    }
 
     if (range) {
       response.statusCode = HttpStatus.PARTIAL_CONTENT;

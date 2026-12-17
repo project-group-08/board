@@ -300,10 +300,21 @@ export function mockDatabase(
     where,
     data,
   }: {
-    where: { id: string };
-    data: { status: AssetStatus };
+    where: Partial<Pick<AssetRow, "board_id" | "status" | "deleted_at">> & {
+      id: string;
+    };
+    data: Partial<Pick<AssetRow, "status" | "deleted_at">>;
   }) => {
-    const row = { ...assets.get(where.id)!, ...data };
+    const current = assets.get(where.id);
+    if (
+      !current ||
+      Object.entries(where).some(
+        ([field, value]) => current[field as keyof AssetRow] !== value,
+      )
+    ) {
+      return Promise.reject(notFound());
+    }
+    const row = { ...current, ...data };
     assets.set(row.id, row);
     return Promise.resolve(toRecord(row));
   };
@@ -311,18 +322,23 @@ export function mockDatabase(
     where,
     data,
   }: {
-    where: { board_id: string } | { board: { workspace: WorkspaceWhere } };
-    data: Pick<AssetRow, "board_id" | "status" | "deleted_at">;
+    where:
+      | { board_id: string }
+      | { id: string; status: AssetStatus }
+      | { board: { workspace: WorkspaceWhere } };
+    data: Partial<Pick<AssetRow, "board_id" | "status" | "deleted_at">>;
   }) => {
     let count = 0;
     for (const row of assets.values()) {
       const board = row.board_id ? boards.get(row.board_id) : undefined;
       const matches =
-        "board_id" in where
-          ? row.board_id === where.board_id
-          : board !== undefined &&
-            ownsWorkspace(where.board.workspace) &&
-            board.workspace_id === where.board.workspace.id;
+        "id" in where
+          ? row.id === where.id && row.status === where.status
+          : "board_id" in where
+            ? row.board_id === where.board_id
+            : board !== undefined &&
+              ownsWorkspace(where.board.workspace) &&
+              board.workspace_id === where.board.workspace.id;
       if (!matches) continue;
       assets.set(row.id, { ...row, ...data });
       count += 1;
@@ -342,6 +358,28 @@ export function mockDatabase(
       row.status === where.status &&
       row.deleted_at === where.deleted_at;
     return Promise.resolve(matches ? toRecord(row) : null);
+  };
+  const sweepAssets = ({
+    where,
+  }: {
+    where: {
+      OR: [
+        { status: AssetStatus },
+        { status: { in: AssetStatus[] }; created_at: { lt: Date } },
+      ];
+    };
+  }) => {
+    const [deleting, stale] = where.OR;
+    return Promise.resolve(
+      [...assets.values()]
+        .filter(
+          (row) =>
+            row.status === deleting.status ||
+            (stale.status.in.includes(row.status) &&
+              row.created_at < stale.created_at.lt),
+        )
+        .map(({ id, path }) => ({ id, path })),
+    );
   };
   // id сессии совпадает с id пользователя: у каждого в тестах одна сессия.
   const revokedSessions = new Set<bigint>();
@@ -414,6 +452,7 @@ export function mockDatabase(
       findFirst: vi.fn<typeof findWorkspace>(findWorkspace),
       deleteMany: vi.fn<typeof deleteWorkspaces>(deleteWorkspaces),
     },
+    $queryRaw: vi.fn<() => Promise<unknown[]>>().mockResolvedValue([]),
     board: {
       findFirst: vi.fn<typeof findBoard>(findBoard),
       findUnique: vi.fn<typeof findBoardById>(findBoardById),
@@ -427,6 +466,7 @@ export function mockDatabase(
       update: vi.fn<typeof updateAsset>(updateAsset),
       updateMany: vi.fn<typeof updateAssets>(updateAssets),
       findFirst: vi.fn<typeof findAsset>(findAsset),
+      findMany: vi.fn<typeof sweepAssets>(sweepAssets),
     },
     session: {
       findUnique: vi.fn<typeof findSession>(findSession),

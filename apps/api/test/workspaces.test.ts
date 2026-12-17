@@ -257,6 +257,7 @@ it("отклоняет PATCH с некорректным UUID и не вызыв
 it("удаляет workspace через DELETE с ответом 204", async () => {
   const database = mockDatabase();
   database.workspace.deleteMany.mockResolvedValue({ count: 1 });
+  database.workspace.findFirst.mockResolvedValue({ logo: null });
   app = await setup(database);
 
   const response = await app.request(`/workspaces/${workspaceId}`, "DELETE");
@@ -480,6 +481,7 @@ it("сервис ставит личное пространство пользо
 it("сервис удаляет workspace владельцу", async () => {
   const database = mockServiceDatabase();
   database.workspace.deleteMany.mockResolvedValue({ count: 1 });
+  database.workspace.findFirst.mockResolvedValue({ logo: null });
   serviceHarness = await setupService(database);
 
   await expect(
@@ -498,6 +500,7 @@ it("сервис удаляет workspace владельцу", async () => {
 
 it("сервис закрывает доски удалённого пространства и не трогает их при отказе", async () => {
   const database = mockServiceDatabase();
+  database.workspace.findFirst.mockResolvedValue({ logo: null });
   database.board.findMany.mockResolvedValue([{ id: "a" }, { id: "b" }]);
   database.workspace.deleteMany.mockResolvedValueOnce({ count: 1 });
   serviceHarness = await setupService(database);
@@ -519,6 +522,19 @@ it("сервис закрывает доски удалённого простр
     serviceHarness.service.removeWorkspace(workspaceId, 7),
   ).rejects.toMatchObject({ status: 403 });
   expect(serviceHarness.notifier.boardDeleted).not.toHaveBeenCalled();
+});
+
+it("сервис читает логотип удаляемого пространства под блокировкой строки", async () => {
+  const database = mockServiceDatabase();
+  database.workspace.findFirst.mockResolvedValue({ logo: null });
+  database.workspace.deleteMany.mockResolvedValue({ count: 1 });
+  serviceHarness = await setupService(database);
+
+  await serviceHarness.service.removeWorkspace(workspaceId, 7);
+
+  const [locked] = database.$queryRaw.mock.invocationCallOrder;
+  const [read] = database.workspace.findFirst.mock.invocationCallOrder;
+  expect(locked).toBeLessThan(read!);
 });
 
 it("сервис возвращает 404 при удалении отсутствующего workspace", async () => {

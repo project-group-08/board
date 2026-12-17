@@ -16,7 +16,7 @@ import {
   UploadFileMetaSchema,
 } from "@tabula/contracts/http/files";
 
-import type { Asset } from "../../generated/prisma/client.js";
+import { type Asset, Prisma } from "../../generated/prisma/client.js";
 import { PrismaService } from "../../prisma/prisma.service.js";
 import type { BoardAccess } from "../boards/boards.service.js";
 import { AssetsService } from "./assets.service.js";
@@ -48,6 +48,7 @@ export class FilesService {
     try {
       const meta = await checkFile(file);
       const id = randomUUID();
+      const path = `boards/${board.id}/${id}`;
       await this.assets.store(
         {
           id,
@@ -56,15 +57,28 @@ export class FilesService {
           mime: meta.mime,
           size_bytes: meta.size,
           original_name: cleanName(file.originalname),
-          path: `boards/${board.id}/${id}`,
+          path,
         },
         file,
       );
 
-      const record = await this.prisma.asset.update({
-        where: { id },
-        data: { status: "ready" },
-      });
+      const record = await this.prisma.asset
+        .update({
+          where: {
+            id,
+            board_id: board.id,
+            status: "pending",
+            deleted_at: null,
+          },
+          data: { status: "ready" },
+        })
+        .catch(async (error: unknown) => {
+          await this.assets.discard({ id, path });
+          throw error instanceof Prisma.PrismaClientKnownRequestError &&
+            error.code === "P2025"
+            ? new NotFoundException("Доска не найдена")
+            : error;
+        });
       return toBoardFile(board.id, record);
     } finally {
       await rm(file.path, { force: true });
