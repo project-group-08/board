@@ -20,10 +20,16 @@ const ThemeImage = ({
   width,
   priority,
 }: ThemeImageProps) => {
-  const { theme } = useTheme();
+  const { resolvedTheme } = useTheme();
+  const currentTheme = resolvedTheme === "dark" ? "dark" : "light";
+
   return (
     <Image
-      src={theme === "light" ? `/images/${src}.png` : `/images/${src}-dark.png`}
+      src={
+        currentTheme === "light"
+          ? `/images/${src}.png`
+          : `/images/${src}-dark.png`
+      }
       alt={alt}
       width={width}
       height={height}
