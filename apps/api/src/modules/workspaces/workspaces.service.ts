@@ -29,7 +29,7 @@ export class WorkspacesService {
     });
 
     if (!workspace) {
-      return this.explainDenial(id, {
+      return this.explainDenial(id, userId, {
         personal: "Личное пространство нельзя переименовать",
         notOwner: "Нет прав на изменение workspace",
       });
@@ -67,7 +67,7 @@ export class WorkspacesService {
     });
 
     if (count === 0) {
-      return this.explainDenial(workspaceId, {
+      return this.explainDenial(workspaceId, userId, {
         personal: "Личное пространство нельзя удалить",
         notOwner: "Нет прав на удаление workspace",
       });
@@ -104,10 +104,11 @@ export class WorkspacesService {
 
   private async explainDenial(
     workspaceId: string,
+    userId: number,
     messages: { personal: string; notOwner: string },
   ): Promise<never> {
     const workspace = await this.prisma.workspace.findUnique({
-      where: { id: workspaceId },
+      where: { id: workspaceId, members: { some: { user_id: userId } } },
       select: { id: true, personal_user_id: true },
     });
 
