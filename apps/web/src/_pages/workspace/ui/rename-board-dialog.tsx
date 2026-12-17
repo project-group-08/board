@@ -31,7 +31,8 @@ export function RenameBoardDialog({
     defaultValues: { title: board.title },
   });
   const save = useMutation({
-    mutationFn: (body: UpdateBoard) => renameBoard(board.id, body),
+    mutationFn: (body: UpdateBoard, { client }) =>
+      renameBoard(client, board.id, body),
     onSuccess: async (_, __, ___, { client }) => {
       await Promise.all([
         client.invalidateQueries({

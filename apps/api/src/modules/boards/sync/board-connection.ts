@@ -22,8 +22,12 @@ const UPDATES_PER_SECOND = 100;
 const UPDATES_BURST = 300;
 const AWARENESS_PER_SECOND = 60;
 const AWARENESS_BURST = 120;
+const SYNCS_PER_SECOND = 1;
+const SYNCS_BURST = 5;
 
 const PRESENCE_ACCESS_CHECK_MS = 10_000;
+const ACCESS_CHECK_MS = 30_000;
+const PENDING_BYTES_MAX = 2 * BOARD_DOCUMENT_MAX_BYTES;
 
 export class BoardConnection {
   private room: BoardRoom | undefined;
@@ -35,6 +39,9 @@ export class BoardConnection {
   private queue: Promise<void> = Promise.resolve();
 
   private pendingUpdates: Uint8Array[] = [];
+  private pendingBytes = 0;
+  private heldAwareness: Uint8Array | undefined;
+  private accessTimer: ReturnType<typeof setInterval> | undefined;
   private readonly updateLimiter = new RateLimiter(
     UPDATES_PER_SECOND,
     UPDATES_BURST,
@@ -43,6 +50,7 @@ export class BoardConnection {
     AWARENESS_PER_SECOND,
     AWARENESS_BURST,
   );
+  private readonly syncLimiter = new RateLimiter(SYNCS_PER_SECOND, SYNCS_BURST);
   private accessCheckedAt = 0;
   private accessCheck: Promise<void> | undefined;
 
@@ -55,6 +63,11 @@ export class BoardConnection {
 
   listen() {
     this.socket.on("apeiro:sync", (request, reply) => {
+      if (!this.syncLimiter.take()) {
+        this.reject(new BoardSyncError("Слишком много входов на доску"));
+        this.socket.disconnect(true);
+        return;
+      }
       this.enqueue(() => this.sync(request, reply));
     });
     this.socket.on("apeiro:update", (update) => {
@@ -65,6 +78,7 @@ export class BoardConnection {
     });
     this.socket.on("disconnect", () => {
       this.closed = true;
+      clearInterval(this.accessTimer);
       if (this.room) {
         this.rooms.leave(this.room, this.socket, this.clientId);
       }
@@ -111,15 +125,32 @@ export class BoardConnection {
         this.rooms.leave(room, this.socket, clientId);
         return;
       }
+      const entered = this.room === undefined;
       this.room = room;
       this.clientId = clientId;
       this.role = role;
-      this.accessCheckedAt = Date.now();
-      await this.socket.join(room.channel);
-
-      this.rooms.applyClientUpdate(room, update, role, this.socket);
-      const state = await this.rooms.encodeState(room);
-      reply({ ok: true, ...state });
+      try {
+        await this.socket.join(room.channel);
+        const access = await this.boards.getAccess(this.user, roomId);
+        this.role = access.role;
+        this.accessCheckedAt = Date.now();
+        const state = await this.rooms.syncClient(
+          room,
+          update,
+          this.role,
+          this.socket,
+        );
+        reply({ ok: true, ...state });
+        this.watchAccess();
+      } catch (error) {
+        if (entered) {
+          this.room = undefined;
+          this.clientId = undefined;
+          await this.socket.leave(room.channel);
+          this.rooms.leave(room, this.socket, clientId);
+        }
+        throw error;
+      }
     } catch (error) {
       this.log(error);
       reply({ ok: false, error: clientMessage(error) });
@@ -132,12 +163,20 @@ export class BoardConnection {
       this.socket.disconnect(true);
       return;
     }
+    let update: Uint8Array;
     try {
-      this.pendingUpdates.push(toBytes(raw, BOARD_DOCUMENT_MAX_BYTES));
+      update = toBytes(raw, BOARD_DOCUMENT_MAX_BYTES);
     } catch (error) {
       this.reject(error);
       return;
     }
+    if (this.pendingBytes + update.byteLength > PENDING_BYTES_MAX) {
+      this.reject(new BoardSyncError("Слишком много изменений"));
+      this.socket.disconnect(true);
+      return;
+    }
+    this.pendingBytes += update.byteLength;
+    this.pendingUpdates.push(update);
     if (this.pendingUpdates.length === 1) {
       this.enqueue(() => this.applyPendingUpdates());
     }
@@ -145,6 +184,7 @@ export class BoardConnection {
 
   private async applyPendingUpdates() {
     const updates = this.pendingUpdates.splice(0);
+    this.pendingBytes = 0;
     const room = this.room;
 
     if (!room || updates.length === 0) {
@@ -173,18 +213,51 @@ export class BoardConnection {
       return;
     }
 
+    let update: Uint8Array;
+    try {
+      update = toBytes(raw, BOARD_AWARENESS_MAX_BYTES);
+    } catch (error) {
+      this.reject(error);
+      return;
+    }
+    if (
+      this.accessCheck ||
+      Date.now() - this.accessCheckedAt >= PRESENCE_ACCESS_CHECK_MS
+    ) {
+      this.heldAwareness = update;
+      this.recheckAccessInBackground(room.boardId);
+      return;
+    }
+    this.publishAwareness(room, update);
+  }
+
+  private publishAwareness(room: BoardRoom, raw: Uint8Array) {
+    if (this.clientId === undefined) {
+      return;
+    }
     try {
       const update = stampAwarenessUpdate(
-        toBytes(raw, BOARD_AWARENESS_MAX_BYTES),
+        raw,
         this.clientId,
         this.user,
         this.role,
       );
-      this.recheckAccessInBackground(room.boardId);
       this.rooms.applyClientAwareness(room, update, this.socket);
     } catch (error) {
       this.reject(error);
     }
+  }
+
+  private watchAccess() {
+    if (this.accessTimer) {
+      return;
+    }
+    this.accessTimer = setInterval(() => {
+      if (this.room) {
+        this.recheckAccessInBackground(this.room.boardId);
+      }
+    }, ACCESS_CHECK_MS);
+    this.accessTimer.unref();
   }
 
   private recheckAccessInBackground(boardId: string) {
@@ -201,10 +274,20 @@ export class BoardConnection {
         ({ role }) => {
           this.role = role;
           this.accessCheckedAt = Date.now();
+          const held = this.heldAwareness;
+          this.heldAwareness = undefined;
+          if (held && this.room && !this.closed) {
+            this.publishAwareness(this.room, held);
+          }
         },
         (error: unknown) => {
-          this.reject(error);
-          this.socket.disconnect(true);
+          this.heldAwareness = undefined;
+          if (error instanceof HttpException) {
+            this.reject(error);
+            this.socket.disconnect(true);
+          } else {
+            this.log(error);
+          }
         },
       )
       .finally(() => {

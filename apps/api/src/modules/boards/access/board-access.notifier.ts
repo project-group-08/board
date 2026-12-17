@@ -12,11 +12,10 @@ export class BoardAccessNotifier {
   ) {}
 
   async accessChanged(boardId: string, userId: number, role: BoardRole | null) {
-    await this.events.notifyAccessChanged(boardId, userId, role);
-
-    if (role === null) {
-      await this.rooms.disconnectUser(boardId, userId);
-    }
+    await Promise.all([
+      this.events.notifyAccessChanged(boardId, userId, role),
+      role === null ? this.rooms.disconnectUser(boardId, userId) : undefined,
+    ]);
   }
 
   async boardDeleted(boardId: string) {

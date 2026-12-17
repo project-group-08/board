@@ -50,7 +50,7 @@ function LandingContent() {
           <SiteHeader
             brand={
               <Link
-                href={routes.home}
+                href={routes.root}
                 className={`text-foreground whitespace-nowrap [font:var(--type-heading-3)] ${focus}`}
               >
                 <span className="font-semibold">Tabula</span>

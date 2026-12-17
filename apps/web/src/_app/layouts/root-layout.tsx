@@ -13,11 +13,11 @@ export function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="ru" suppressHydrationWarning>
       <body className="bg-background text-foreground antialiased">
-        <ThemeProvider>
-          <QueryProvider>
+        <QueryProvider>
+          <ThemeProvider>
             <ToastProvider>{children}</ToastProvider>
-          </QueryProvider>
-        </ThemeProvider>
+          </ThemeProvider>
+        </QueryProvider>
       </body>
     </html>
   );

@@ -1,3 +1,4 @@
+import { BOARD_TITLE_MAX_LENGTH } from "@tabula/contracts/common";
 import type {
   BoardListChanged,
   BoardListFilter,
@@ -56,6 +57,7 @@ const BoardsToolbar = ({ filters, setFilters }: BoardsToolbarProps) => {
           placeholder="Поиск досок"
           clearLabel="Очистить поиск"
           value={filters.search}
+          maxLength={BOARD_TITLE_MAX_LENGTH}
           onValueChange={handleSearchChange}
         />
       </div>

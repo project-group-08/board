@@ -61,6 +61,7 @@ export class BoardEventsGateway implements OnGatewayInit, OnGatewayConnection {
   handleConnection(socket: EventsSocket) {
     this.auth.watch(socket, () => undefined);
     const limiter = new RateLimiter(SUBSCRIBES_PER_SECOND, SUBSCRIBES_BURST);
+    const unsubscribes = new Map<string, number>();
     socket.on("board:subscribe", (raw, reply) => {
       if (!limiter.take()) {
         if (typeof reply === "function") {
@@ -68,12 +69,14 @@ export class BoardEventsGateway implements OnGatewayInit, OnGatewayConnection {
         }
         return;
       }
-      void this.subscribe(socket, raw, reply);
+      void this.subscribe(socket, raw, reply, unsubscribes);
     });
     socket.on("board:unsubscribe", (raw) => {
       const message = BoardSubscriptionSchema.safeParse(raw);
       if (message.success) {
-        void socket.leave(boardEventsChannel(message.data.boardId));
+        const { boardId } = message.data;
+        unsubscribes.set(boardId, (unsubscribes.get(boardId) ?? 0) + 1);
+        void socket.leave(boardEventsChannel(boardId));
       }
     });
   }
@@ -82,6 +85,7 @@ export class BoardEventsGateway implements OnGatewayInit, OnGatewayConnection {
     socket: EventsSocket,
     raw: unknown,
     reply: (reply: BoardSubscriptionReply) => void,
+    unsubscribes: ReadonlyMap<string, number>,
   ) {
     if (typeof reply !== "function") {
       return;
@@ -93,17 +97,27 @@ export class BoardEventsGateway implements OnGatewayInit, OnGatewayConnection {
       return;
     }
 
+    const { boardId } = message.data;
+    const channel = boardEventsChannel(boardId);
+    const unsubscribed = unsubscribes.get(boardId) ?? 0;
     try {
-      const { role } = await this.boards.getAccess(
-        socket.data.user,
-        message.data.boardId,
-      );
-      await socket.join(boardEventsChannel(message.data.boardId));
+      await this.boards.getAccess(socket.data.user, boardId);
+      if ((unsubscribes.get(boardId) ?? 0) !== unsubscribed) {
+        reply({ ok: false, error: "Подписку отменили" });
+        return;
+      }
+      await socket.join(channel);
+      const { role } = await this.boards
+        .getAccess(socket.data.user, boardId)
+        .catch(async (error: unknown) => {
+          await socket.leave(channel);
+          throw error;
+        });
       reply({ ok: true, role });
     } catch (error) {
       if (!(error instanceof HttpException)) {
         this.logger.error(
-          `Сбой подписки на события доски ${message.data.boardId}`,
+          `Сбой подписки на события доски ${boardId}`,
           error instanceof Error ? error.stack : String(error),
         );
       }

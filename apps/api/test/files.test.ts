@@ -1,12 +1,16 @@
 import { chmod, readdir } from "node:fs/promises";
+import { join } from "node:path";
 
 import { FILE_MAX_SIZE } from "@tabula/contracts/common";
 import { BoardFileSchema } from "@tabula/contracts/http/files";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { AssetsService } from "../src/modules/files/assets.service.js";
+import { FileStorage } from "../src/modules/files/file-storage.js";
 import {
   appOrigin,
   boardId,
+  guestCookie,
   guestId,
   mockDatabase,
   sessionCookie,
@@ -62,9 +66,19 @@ it("сохраняет картинку и отдаёт её с безопасн
   expect(response.status).toBe(200);
   expect(response.headers.get("content-type")).toBe("image/png");
   expect(response.headers.get("x-content-type-options")).toBe("nosniff");
-  expect(response.headers.get("cache-control")).toContain("private");
+  expect(response.headers.get("cache-control")).toBe("private, no-cache");
+  expect(response.headers.get("etag")).toBe(`"${file.id}"`);
   expect(response.headers.get("accept-ranges")).toBe("bytes");
   expect(new Uint8Array(await response.arrayBuffer())).toEqual(png);
+
+  const revalidate = (cookie: string) =>
+    fetch(`${app!.url.replace(/\/api$/, "")}${file.url}`, {
+      headers: { Cookie: cookie, "If-None-Match": `"${file.id}"` },
+    });
+  const unchanged = await revalidate(sessionCookie);
+  expect(unchanged.status).toBe(304);
+  expect(await unchanged.text()).toBe("");
+  expect((await revalidate(guestCookie)).status).toBe(404);
 });
 
 // Плеер перематывает, запрашивая часть файла: без ответа 206 Chrome начинает аудио сначала.
@@ -148,7 +162,29 @@ it("помечает загрузку failed, если хранилище не �
   await chmod(app.storageDir, 0o700);
 });
 
-it("удаление пространства отвязывает файлы его досок", async () => {
+it("не делает файл готовым, если доску удалили во время загрузки", async () => {
+  const database = mockDatabase();
+  app = await setupBoardApp(database);
+  const create = database.asset.create.getMockImplementation()!;
+  database.asset.create.mockImplementationOnce(async (query) => {
+    const record = await create(query);
+    database.assets.set(record.id, {
+      ...database.assets.get(record.id)!,
+      board_id: null,
+      status: "deleting",
+      deleted_at: new Date(),
+    });
+    return record;
+  });
+
+  const response = await upload(app.url, png, "image/png");
+
+  expect(response.status).toBe(404);
+  expect([...database.assets.values()]).toMatchObject([{ status: "deleted" }]);
+  expect(await readdir(join(app.storageDir, "boards", boardId))).toEqual([]);
+});
+
+it("удаление пространства убирает файлы его досок из хранилища", async () => {
   const database = mockDatabase();
   app = await setupBoardApp(database);
   const created = BoardFileSchema.parse(
@@ -166,6 +202,52 @@ it("удаление пространства отвязывает файлы е
     board_id: null,
     status: "deleting",
   });
+
+  await app.get(AssetsService).sweep();
+
+  expect(database.assets.get(created.id)).toMatchObject({ status: "deleted" });
+  expect(await readdir(join(app.storageDir, "boards", boardId))).toEqual([]);
+});
+
+it("дочищает брошенные загрузки и повторяет удаление после сбоя хранилища", async () => {
+  const database = mockDatabase();
+  app = await setupBoardApp(database);
+  const created = BoardFileSchema.parse(
+    await (await upload(app.url, png, "image/png")).json(),
+  );
+  const fresh = { ...database.assets.get(created.id)! };
+  database.assets.set("stale", {
+    ...fresh,
+    id: "stale",
+    path: "boards/stale",
+    status: "pending",
+  });
+  database.assets.set("fresh", {
+    ...fresh,
+    id: "fresh",
+    path: "boards/fresh",
+    status: "pending",
+    created_at: new Date(),
+  });
+  database.assets.set(created.id, { ...fresh, status: "deleting" });
+  const storage = app.get(FileStorage);
+  const remove = storage.remove.bind(storage);
+  vi.spyOn(storage, "remove")
+    .mockRejectedValueOnce(new Error("Хранилище недоступно"))
+    .mockImplementation(remove);
+
+  await app.get(AssetsService).sweep();
+  expect(
+    [...database.assets.values()].map(({ id, status }) => [id, status]),
+  ).toEqual([
+    [created.id, "deleting"],
+    ["stale", "deleted"],
+    ["fresh", "pending"],
+  ]);
+
+  await app.get(AssetsService).sweep();
+  expect(database.assets.get(created.id)).toMatchObject({ status: "deleted" });
+  expect(await readdir(join(app.storageDir, "boards", boardId))).toEqual([]);
 });
 
 it("определяет аудио по типу файла", async () => {

@@ -373,7 +373,23 @@ export function WorkspaceSettings({ workspaceId }: { workspaceId: string }) {
   return (
     <>
       <PageHeader title="Настройки" />
-      {!workspace || members.isPending ? (
+      {workspaces.isError || members.isError ? (
+        <section className="flex flex-col items-start gap-4">
+          <p role="alert" className="text-destructive text-sm">
+            Не удалось загрузить настройки пространства
+          </p>
+          <Button
+            variant="outline"
+            loading={workspaces.isFetching || members.isFetching}
+            onClick={() => {
+              if (workspaces.isError) void workspaces.refetch();
+              if (members.isError) void members.refetch();
+            }}
+          >
+            Попробовать снова
+          </Button>
+        </section>
+      ) : !workspace || members.isPending ? (
         <SettingsSkeleton />
       ) : (
         <>

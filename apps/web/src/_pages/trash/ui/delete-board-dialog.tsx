@@ -5,6 +5,7 @@ import { useMutation } from "@tanstack/react-query";
 
 import {
   ApiRequestError,
+  boardTrashQueryOptions,
   deleteBoardPermanently,
   workspaceKeys,
 } from "@/shared/api";
@@ -20,6 +21,9 @@ function failureText(error: Error) {
   }
   if (error instanceof ApiRequestError && error.status === 409) {
     return "Доску уже восстановили из корзины";
+  }
+  if (error instanceof ApiRequestError && error.status === 404) {
+    return "Доска недоступна: возможно, у вас больше нет к ней доступа";
   }
   return "Не удалось удалить доску. Попробуйте ещё раз.";
 }
@@ -40,6 +44,13 @@ export function DeleteBoardDialog({
         await deleteBoardPermanently(client, board.id);
       } catch (error) {
         if (!(error instanceof ApiRequestError && error.status === 404)) {
+          throw error;
+        }
+        const trash = await client.fetchQuery({
+          ...boardTrashQueryOptions(workspaceId),
+          staleTime: 0,
+        });
+        if (trash.some(({ id }) => id === board.id)) {
           throw error;
         }
       }

@@ -36,7 +36,6 @@ export function CreateWorkspaceDialog({
   const save = useMutation({
     mutationFn: create,
     networkMode: "always",
-    onSuccess: onCreated,
   });
   const { ref, ...nameField } = register("name");
   const pending = isSubmitting || save.isPending;
@@ -46,7 +45,9 @@ export function CreateWorkspaceDialog({
     if (submitting.current) return;
     submitting.current = true;
     void handleSubmit(async (data) => {
-      await save.mutateAsync(data).catch(() => undefined);
+      await save
+        .mutateAsync(data, { onSuccess: onCreated })
+        .catch(() => undefined);
     })(event).finally(() => {
       submitting.current = false;
     });

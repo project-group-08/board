@@ -117,6 +117,107 @@ it("не создаёт дубль, когда повтор пришёл одн�
   expect(database.commentThread.create).toHaveBeenCalledTimes(2);
 });
 
+it("отвечает 409 на id первого сообщения, занятый в другой ветке", async () => {
+  app = await setupBoardApp(mockDatabase());
+  const taken = CommentThreadSchema.parse(await (await createThread()).json());
+
+  const response = await send("", "POST", {
+    id: randomUUID(),
+    messageId: taken.messages[0]!.id,
+    anchor,
+    text: "Чужой id",
+  });
+
+  expect(response.status).toBe(409);
+});
+
+it("отклоняет якорь с нулевым байтом в id элемента", async () => {
+  app = await setupBoardApp(mockDatabase());
+
+  const response = await send("", "POST", {
+    id: randomUUID(),
+    messageId: randomUUID(),
+    anchor: { ...anchor, elementId: "sticky\u0000" },
+    text: "Текст",
+  });
+
+  expect(response.status).toBe(400);
+});
+
+it("отвечает 404 и 400, если сообщение удалили посреди запроса", async () => {
+  const database = mockDatabase();
+  app = await setupBoardApp(database);
+  const thread = CommentThreadSchema.parse(await (await createThread()).json());
+  const reply = CommentThreadSchema.parse(
+    await (
+      await send(`/${thread.id}/messages`, "POST", {
+        id: randomUUID(),
+        text: "Ответ",
+      })
+    ).json(),
+  );
+  const replyId = reply.messages[1]!.id;
+  const findThread = database.commentThread.findUnique.getMockImplementation()!;
+  const thenRemove = (remove: () => Promise<unknown>) =>
+    database.commentThread.findUnique.mockImplementationOnce(async (query) => {
+      const found = await findThread(query);
+      await remove();
+      return found;
+    });
+
+  thenRemove(() =>
+    database.commentMessage.deleteMany({
+      where: { id: replyId, thread_id: thread.id },
+    }),
+  );
+  const answer = await send(`/${thread.id}/messages`, "POST", {
+    id: randomUUID(),
+    text: "На удалённое",
+    replyToId: replyId,
+  });
+  expect(answer.status).toBe(400);
+
+  const edited = CommentThreadSchema.parse(
+    await (
+      await send(`/${thread.id}/messages`, "POST", {
+        id: randomUUID(),
+        text: "Ещё ответ",
+      })
+    ).json(),
+  );
+  const editedId = edited.messages.at(-1)!.id;
+  thenRemove(() =>
+    database.commentMessage.deleteMany({
+      where: { id: editedId, thread_id: thread.id },
+    }),
+  );
+  expect(
+    (
+      await send(`/${thread.id}/messages/${editedId}`, "PATCH", {
+        text: "Новое",
+      })
+    ).status,
+  ).toBe(404);
+});
+
+it("сравнивает и записывает ветку под блокировкой строки", async () => {
+  const database = mockDatabase();
+  app = await setupBoardApp(database);
+  const thread = CommentThreadSchema.parse(await (await createThread()).json());
+  database.commentThread.findUnique.mockClear();
+
+  const response = await send(`/${thread.id}`, "PATCH", {
+    resolved: false,
+    anchor: { ...anchor, x: 500 },
+  });
+
+  expect(response.status).toBe(200);
+  expect(database.$queryRaw.mock.lastCall).toContain(thread.id);
+  expect(database.$queryRaw.mock.invocationCallOrder.at(-1)).toBeLessThan(
+    database.commentThread.findUnique.mock.invocationCallOrder[0]!,
+  );
+});
+
 it("отвечает в ветке и не дублирует ответ при повторе", async () => {
   app = await setupBoardApp(mockDatabase(ownerId, "viewer"));
   const thread = CommentThreadSchema.parse(await (await createThread()).json());
@@ -424,4 +525,27 @@ it("ограничивает частоту записей одного поль
 
   expect(statuses.slice(0, 30).every((status) => status === 201)).toBe(true);
   expect(statuses.at(-1)).toBe(429);
+});
+
+it("не даёт комментировать роли, у которой отозвали разрешение", async () => {
+  const database = mockDatabase(ownerId, "viewer");
+  app = await setupBoardApp(database);
+  const thread = CommentThreadSchema.parse(await (await createThread()).json());
+  database.commentRoles.delete("viewer");
+
+  const created = await send(
+    "",
+    "POST",
+    { id: randomUUID(), messageId: randomUUID(), anchor, text: "Вопрос" },
+    guestCookie,
+  );
+  const replied = await send(
+    `/${thread.id}/messages`,
+    "POST",
+    { id: randomUUID(), text: "Ответ" },
+    guestCookie,
+  );
+
+  expect(created.status).toBe(403);
+  expect(replied.status).toBe(403);
 });

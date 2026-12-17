@@ -2,6 +2,7 @@ import type { GetWorkspacesResponse } from "@tabula/contracts/http/workspaces";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -253,6 +254,49 @@ it("создаёт пространство по введённому назва
       name: "Команда дизайна 1 участник",
     }),
   ).toBeVisible();
+});
+
+it("не уводит в созданное пространство, если оболочку уже закрыли", async () => {
+  let respond!: () => void;
+  const responded = new Promise<void>((resolve) => {
+    respond = resolve;
+  });
+  const created = vi.fn<() => void>();
+  server.use(
+    http.post("*/api/workspaces", async () => {
+      await responded;
+      created();
+      return HttpResponse.json(
+        { id: design.id, name: design.name },
+        { status: 201 },
+      );
+    }),
+  );
+  renderPage();
+  const user = userEvent.setup();
+  await user.click(
+    await screen.findByRole("button", {
+      name: "Проектная группа 8 участников",
+    }),
+  );
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Создать пространство" }),
+  );
+  const dialog = within(
+    screen.getByRole("dialog", { name: "Новое пространство" }),
+  );
+  await user.type(
+    dialog.getByRole("textbox", { name: "Название" }),
+    "Команда дизайна",
+  );
+  await user.click(dialog.getByRole("button", { name: "Создать" }));
+
+  cleanup();
+  respond();
+
+  await waitFor(() => expect(created).toHaveBeenCalled());
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(router.push).not.toHaveBeenCalled();
 });
 
 it("выбирает сохранённое пространство, даже если список не перечитался", async () => {

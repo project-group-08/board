@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { Test } from "@nestjs/testing";
+import type { BoardRole } from "@tabula/contracts/common";
 import { vi } from "vitest";
 import * as Y from "yjs";
 
@@ -83,13 +84,24 @@ function matchesBoard(row: BoardRow, where: BoardWhere) {
     row.created_by === where.created_by.not
   )
     return false;
-  if (
-    where.title &&
-    !row.title.toLowerCase().includes(where.title.contains.toLowerCase())
-  )
+  if (where.title && !matchesLike(row.title, where.title.contains))
     return false;
   if (where.updated_at && row.updated_at < where.updated_at.gte) return false;
   return true;
+}
+
+function matchesLike(text: string, contains: string) {
+  let pattern = "";
+  for (let index = 0; index < contains.length; index += 1) {
+    const char = contains[index]!;
+    if (char === "%") pattern += ".*";
+    else if (char === "_") pattern += ".";
+    else {
+      const literal = char === "\\" ? (contains[(index += 1)] ?? "") : char;
+      pattern += literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    }
+  }
+  return new RegExp(pattern, "isu").test(text);
 }
 
 function compareBoards(a: BoardRow, b: BoardRow, orderBy: BoardOrder[]) {
@@ -170,7 +182,9 @@ export function mockDatabase(
     where: { workspace_id_user_id: { workspace_id: string; user_id: number } };
   }) => {
     const role =
-      key.workspace_id === workspaceId ? members.get(key.user_id) : undefined;
+      key.workspace_id.toLowerCase() === workspaceId
+        ? members.get(key.user_id)
+        : undefined;
     return Promise.resolve(
       role
         ? {
@@ -234,6 +248,7 @@ export function mockDatabase(
     }
     const row: BoardRow = {
       ...data,
+      workspace_id: data.workspace_id.toLowerCase(),
       created_at: new Date("2026-12-07T12:00:00.000Z"),
       updated_at: new Date("2026-12-07T12:00:00.000Z"),
       deleted_at: null,
@@ -273,10 +288,17 @@ export function mockDatabase(
     where,
     data,
   }: {
-    where: { id: string };
+    where: { id: string; deleted_at?: null };
     data: Partial<Pick<BoardRow, "title" | "deleted_at" | "deleted_by">>;
   }) => {
-    const row = { ...boards.get(where.id)!, ...data };
+    const current = boards.get(where.id);
+    if (
+      !current ||
+      (where.deleted_at === null && current.deleted_at !== null)
+    ) {
+      return Promise.reject(prismaError("P2025"));
+    }
+    const row = { ...current, ...data };
     boards.set(row.id, row);
     return Promise.resolve(row);
   };
@@ -303,10 +325,21 @@ export function mockDatabase(
     where,
     data,
   }: {
-    where: { id: string };
-    data: { status: AssetStatus };
+    where: Partial<Pick<AssetRow, "board_id" | "status" | "deleted_at">> & {
+      id: string;
+    };
+    data: Partial<Pick<AssetRow, "status" | "deleted_at">>;
   }) => {
-    const row = { ...assets.get(where.id)!, ...data };
+    const current = assets.get(where.id);
+    if (
+      !current ||
+      Object.entries(where).some(
+        ([field, value]) => current[field as keyof AssetRow] !== value,
+      )
+    ) {
+      return Promise.reject(prismaError("P2025"));
+    }
+    const row = { ...current, ...data };
     assets.set(row.id, row);
     return Promise.resolve(toRecord(row));
   };
@@ -314,18 +347,23 @@ export function mockDatabase(
     where,
     data,
   }: {
-    where: { board_id: string } | { board: { workspace: WorkspaceWhere } };
-    data: Pick<AssetRow, "board_id" | "status" | "deleted_at">;
+    where:
+      | { board_id: string }
+      | { id: string; status: AssetStatus }
+      | { board: { workspace: WorkspaceWhere } };
+    data: Partial<Pick<AssetRow, "board_id" | "status" | "deleted_at">>;
   }) => {
     let count = 0;
     for (const row of assets.values()) {
       const board = row.board_id ? boards.get(row.board_id) : undefined;
       const matches =
-        "board_id" in where
-          ? row.board_id === where.board_id
-          : board !== undefined &&
-            ownsWorkspace(where.board.workspace) &&
-            board.workspace_id === where.board.workspace.id;
+        "id" in where
+          ? row.id === where.id && row.status === where.status
+          : "board_id" in where
+            ? row.board_id === where.board_id
+            : board !== undefined &&
+              ownsWorkspace(where.board.workspace) &&
+              board.workspace_id === where.board.workspace.id;
       if (!matches) continue;
       assets.set(row.id, { ...row, ...data });
       count += 1;
@@ -346,6 +384,46 @@ export function mockDatabase(
       row.deleted_at === where.deleted_at;
     return Promise.resolve(matches ? toRecord(row) : null);
   };
+  const sweepAssets = ({
+    where,
+  }: {
+    where: {
+      OR: [
+        { status: AssetStatus },
+        { status: { in: AssetStatus[] }; created_at: { lt: Date } },
+      ];
+    };
+  }) => {
+    const [deleting, stale] = where.OR;
+    return Promise.resolve(
+      [...assets.values()]
+        .filter(
+          (row) =>
+            row.status === deleting.status ||
+            (stale.status.in.includes(row.status) &&
+              row.created_at < stale.created_at.lt),
+        )
+        .map(({ id, path }) => ({ id, path })),
+    );
+  };
+  const commentRoles = new Set<BoardRole>(["owner", "editor", "viewer"]);
+  const findRolePermission = ({
+    where,
+  }: {
+    where: {
+      role_code_permission_code: {
+        role_code: BoardRole;
+        permission_code: string;
+      };
+    };
+  }) => {
+    const { role_code, permission_code } = where.role_code_permission_code;
+    return Promise.resolve(
+      permission_code === "board.comment.create" && commentRoles.has(role_code)
+        ? { role_code }
+        : null,
+    );
+  };
   // id сессии совпадает с id пользователя: у каждого в тестах одна сессия.
   const revokedSessions = new Set<bigint>();
   const findSession = ({
@@ -357,11 +435,19 @@ export function mockDatabase(
     return Promise.resolve(
       revokedSessions.has(BigInt(id))
         ? null
-        : { id: BigInt(id), user: userRecord(id) },
+        : {
+            id: BigInt(id),
+            refresh_expires_at: new Date(Date.now() + 60 * 60 * 1000),
+            user: userRecord(id),
+          },
     );
   };
   const findActiveSession = ({ where }: { where: { id: bigint } }) =>
-    Promise.resolve(revokedSessions.has(where.id) ? null : { id: where.id });
+    Promise.resolve(
+      revokedSessions.has(where.id)
+        ? null
+        : { refresh_expires_at: new Date(Date.now() + 60 * 60 * 1000) },
+    );
 
   // Комментарии в памяти: ровно те вызовы Prisma, которые делает CommentsService.
   const threads = new Map<string, ThreadRow>();
@@ -427,7 +513,11 @@ export function mockDatabase(
       >
     >;
   }) => {
-    const thread = { ...threads.get(where.id)!, ...data };
+    const current = threads.get(where.id);
+    if (!current) {
+      return Promise.reject(prismaError("P2025"));
+    }
+    const thread = { ...current, ...data };
     threads.set(thread.id, thread);
     return Promise.resolve(withRelations(thread));
   };
@@ -441,6 +531,12 @@ export function mockDatabase(
     if (messages.has(data.id)) {
       return Promise.reject(uniqueViolation());
     }
+    if (
+      !threads.has(data.thread_id) ||
+      (data.reply_to_id !== null && !messages.has(data.reply_to_id))
+    ) {
+      return Promise.reject(prismaError("P2003"));
+    }
     const message = { ...data, created_at: now(), edited_at: null };
     messages.set(message.id, message);
     return Promise.resolve(message);
@@ -452,7 +548,11 @@ export function mockDatabase(
     where: { id: string };
     data: Pick<MessageRow, "text" | "edited_at">;
   }) => {
-    const message = { ...messages.get(where.id)!, ...data };
+    const current = messages.get(where.id);
+    if (!current) {
+      return Promise.reject(prismaError("P2025"));
+    }
+    const message = { ...current, ...data };
     messages.set(message.id, message);
     return Promise.resolve(message);
   };
@@ -516,10 +616,14 @@ export function mockDatabase(
     assets,
     revokedSessions,
     boards,
+    commentRoles,
     members,
     boardMembers,
     workspaceMember: {
       findUnique: vi.fn<typeof findMember>(findMember),
+    },
+    rolePermission: {
+      findUnique: vi.fn<typeof findRolePermission>(findRolePermission),
     },
     boardMember: {
       findUnique: vi.fn<typeof findBoardMember>(findBoardMember),
@@ -541,11 +645,20 @@ export function mockDatabase(
       update: vi.fn<typeof updateAsset>(updateAsset),
       updateMany: vi.fn<typeof updateAssets>(updateAssets),
       findFirst: vi.fn<typeof findAsset>(findAsset),
+      findMany: vi.fn<typeof sweepAssets>(sweepAssets),
     },
     session: {
       findUnique: vi.fn<typeof findSession>(findSession),
       findFirst: vi.fn<typeof findActiveSession>(findActiveSession),
     },
+    $queryRaw: vi
+      .fn<
+        (
+          query: TemplateStringsArray,
+          ...values: unknown[]
+        ) => Promise<unknown[]>
+      >()
+      .mockResolvedValue([]),
     commentThread: {
       findMany: vi.fn<typeof findThreads>(findThreads),
       findUnique: vi.fn<typeof findThread>(findThread),
@@ -566,6 +679,13 @@ export function mockDatabase(
   };
 }
 
+function prismaError(code: "P2003" | "P2025") {
+  return new Prisma.PrismaClientKnownRequestError(code, {
+    code,
+    clientVersion: "test",
+  });
+}
+
 // Как Prisma при нарушении первичного ключа.
 function uniqueViolation() {
   return new Prisma.PrismaClientKnownRequestError("Unique", {
@@ -580,6 +700,7 @@ export class InMemoryBoardDocumentStore extends BoardDocumentStore {
   journal: Uint8Array[] = [];
   compactions = 0;
   failAppend = false;
+  exists = true;
   // Новые в конце; listVersions отдаёт их от новых к старым.
   versions: (StoredVersionSnapshot & { editors: VersionEditor[] })[] = [];
 
@@ -588,6 +709,7 @@ export class InMemoryBoardDocumentStore extends BoardDocumentStore {
       (part): part is Uint8Array => part !== null,
     );
     return Promise.resolve({
+      exists: this.exists,
       state: parts.length > 0 ? Y.mergeUpdates(parts) : null,
       journalLength: this.journal.length,
       lastVersionAt: this.versions.at(-1)?.createdAt ?? null,
