@@ -244,6 +244,58 @@ it("объясняет в окне, что удалить навсегда мо�
   expect(screen.getByText("Архивная доска")).toBeInTheDocument();
 });
 
+it("на 404 подтверждает удаление, только если доски уже нет в корзине", async () => {
+  server.use(
+    http.delete(`*/api/boards/${archived.id}/permanent`, () => {
+      trash = [];
+      return new HttpResponse(null, { status: 404 });
+    }),
+  );
+  renderTrash();
+  const user = userEvent.setup();
+
+  await user.click(
+    await screen.findByRole("button", {
+      name: "Удалить «Архивная доска» навсегда",
+    }),
+  );
+  await user.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Удалить навсегда",
+    }),
+  );
+
+  expect(
+    await screen.findByText("«Архивная доска» удалена навсегда"),
+  ).toBeVisible();
+});
+
+it("не сообщает об удалении, если на 404 доска осталась в корзине", async () => {
+  server.use(
+    http.delete(
+      `*/api/boards/${archived.id}/permanent`,
+      () => new HttpResponse(null, { status: 404 }),
+    ),
+  );
+  renderTrash();
+  const user = userEvent.setup();
+
+  await user.click(
+    await screen.findByRole("button", {
+      name: "Удалить «Архивная доска» навсегда",
+    }),
+  );
+  const dialog = within(screen.getByRole("dialog"));
+  await user.click(dialog.getByRole("button", { name: "Удалить навсегда" }));
+
+  expect(await dialog.findByRole("alert")).toHaveTextContent(
+    "Доска недоступна: возможно, у вас больше нет к ней доступа",
+  );
+  expect(
+    screen.queryByText("«Архивная доска» удалена навсегда"),
+  ).not.toBeInTheDocument();
+});
+
 it("предлагает повторить загрузку после ошибки", async () => {
   server.use(
     http.get(

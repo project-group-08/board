@@ -304,6 +304,32 @@ it("не даёт менять настройки не владельцу", asyn
   ).not.toBeInTheDocument();
 });
 
+it("при сбое загрузки участников не выдаёт владельца за наблюдателя", async () => {
+  server.use(
+    http.get(
+      `*/api/workspaces/${workspace.id}/members`,
+      () => new HttpResponse(null, { status: 500 }),
+      { once: true },
+    ),
+  );
+  renderSettings();
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Не удалось загрузить настройки пространства",
+  );
+  expect(
+    screen.queryByText("Менять настройки может только владелец пространства"),
+  ).not.toBeInTheDocument();
+
+  await userEvent.click(
+    screen.getByRole("button", { name: "Попробовать снова" }),
+  );
+
+  expect(
+    await screen.findByRole("button", { name: "Удалить пространство" }),
+  ).toBeVisible();
+});
+
 it("не даёт переименовать или удалить личное пространство", async () => {
   server.use(
     http.get("*/api/workspaces", () =>

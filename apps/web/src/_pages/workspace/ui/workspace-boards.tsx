@@ -1,6 +1,5 @@
 "use client";
 
-import { canEditBoard } from "@tabula/contracts/common";
 import type { BoardListItem } from "@tabula/contracts/http/boards";
 import {
   keepPreviousData,
@@ -62,8 +61,8 @@ export function WorkspaceBoards({ workspaceId }: { workspaceId: string }) {
     q !== "" || filters.filter !== "all" || filters.changed !== "any";
 
   const create = useMutation({
-    mutationFn: () =>
-      createBoard(workspaceId, {
+    mutationFn: (_: void, { client }) =>
+      createBoard(client, workspaceId, {
         id: crypto.randomUUID(),
         title: "Без названия",
       }),
@@ -134,10 +133,10 @@ export function WorkspaceBoards({ workspaceId }: { workspaceId: string }) {
   });
 
   function rename(board: BoardListItem) {
-    if (!canEditBoard(board.role)) {
+    if (board.role !== "owner") {
       toast.add({
         variant: "error",
-        title: "Переименовать доску может владелец или редактор",
+        title: "Переименовать доску может только её владелец",
       });
       return;
     }
@@ -174,29 +173,6 @@ export function WorkspaceBoards({ workspaceId }: { workspaceId: string }) {
     />
   );
 
-  if (boards.isError && !boards.data) {
-    return (
-      <>
-        {header}
-        <section className="flex flex-col items-start gap-4">
-          <p role="alert" className="text-destructive text-sm">
-            {boards.error instanceof ApiRequestError &&
-            boards.error.status === 404
-              ? "Пространство не найдено или у вас нет к нему доступа"
-              : "Не удалось загрузить доски"}
-          </p>
-          <Button
-            variant="outline"
-            loading={boards.isFetching}
-            onClick={() => void boards.refetch()}
-          >
-            Попробовать снова
-          </Button>
-        </section>
-      </>
-    );
-  }
-
   if (boards.isSuccess && items.length === 0 && !filtered) {
     return (
       <>
@@ -218,7 +194,23 @@ export function WorkspaceBoards({ workspaceId }: { workspaceId: string }) {
         className="flex flex-col gap-(--space-24)"
       >
         <BoardsToolbar filters={filters} setFilters={setFilters} />
-        {boards.isPending ? (
+        {boards.isError && !boards.data ? (
+          <div className="flex flex-col items-start gap-4">
+            <p role="alert" className="text-destructive text-sm">
+              {boards.error instanceof ApiRequestError &&
+              boards.error.status === 404
+                ? "Пространство не найдено или у вас нет к нему доступа"
+                : "Не удалось загрузить доски"}
+            </p>
+            <Button
+              variant="outline"
+              loading={boards.isFetching}
+              onClick={() => void boards.refetch()}
+            >
+              Попробовать снова
+            </Button>
+          </div>
+        ) : boards.isPending ? (
           <BoardsGrid loading />
         ) : items.length === 0 ? (
           <EmptyState

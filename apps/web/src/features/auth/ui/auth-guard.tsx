@@ -104,6 +104,7 @@ export function AuthGuard({
   // Подписываемся до запуска useQuery, чтобы отличить итог запроса от записи в кэш.
   useEffect(() => {
     const cache = queryClient.getQueryCache();
+    let email = queryClient.getQueryData(sessionOptions.queryKey)?.email;
     return cache.subscribe((event) => {
       if (
         event.type !== "updated" ||
@@ -111,6 +112,13 @@ export function AuthGuard({
       ) {
         return;
       }
+
+      const next = queryClient.getQueryData(sessionOptions.queryKey)?.email;
+      if (email && next && next !== email) {
+        queryClient.removeQueries({ queryKey: ["workspace"] });
+        queryClient.removeQueries({ queryKey: ["boards"] });
+      }
+      email = next ?? email;
 
       // Только итог запроса меняет доступ; запись в кэш и начало refetch его не подтверждают.
       const { action } = event;

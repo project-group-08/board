@@ -298,20 +298,65 @@ it("переименовывает доску и перечитывает спи
   expect(listRequests).toHaveLength(2);
 });
 
-it("не открывает переименование наблюдателю", async () => {
+it.each(["editor", "viewer"] as const)(
+  "не открывает переименование, если роль %s",
+  async (role) => {
+    server.use(
+      http.get(`*/api/workspaces/${workspaceId}/boards`, () =>
+        HttpResponse.json({
+          items: [board(plan.id, plan.title, role)],
+          nextCursor: null,
+        } satisfies BoardListPage),
+      ),
+    );
+    renderBoards();
+
+    await openMenu("План релиза");
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "Переименовать" }),
+    );
+
+    expect(
+      await screen.findByText("Переименовать доску может только её владелец"),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("dialog", { name: "Переименовать доску" }),
+    ).not.toBeInTheDocument();
+  },
+);
+
+it("оставляет поиск и фильтры, когда запрос досок упал", async () => {
+  server.use(
+    http.get(`*/api/workspaces/${workspaceId}/boards`, ({ request }) =>
+      new URL(request.url).searchParams.has("q")
+        ? new HttpResponse(null, { status: 400 })
+        : HttpResponse.json({ items: [retro], nextCursor: null }),
+    ),
+  );
+  renderBoards();
+  const user = userEvent.setup();
+  await screen.findByRole("link", { name: /Ретро спринта/ });
+
+  await user.type(screen.getByRole("searchbox"), "сбой");
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Не удалось загрузить доски",
+  );
+  expect(screen.getByRole("searchbox")).toHaveFocus();
+  await user.clear(screen.getByRole("searchbox"));
+
+  expect(
+    await screen.findByRole("link", { name: /Ретро спринта/ }),
+  ).toBeVisible();
+});
+
+it("не даёт ввести в поиск больше символов, чем принимает сервер", async () => {
   renderBoards();
 
-  await openMenu("План релиза");
-  await userEvent.click(
-    await screen.findByRole("menuitem", { name: "Переименовать" }),
+  expect(await screen.findByRole("searchbox")).toHaveAttribute(
+    "maxLength",
+    "255",
   );
-
-  expect(
-    await screen.findByText("Переименовать доску может владелец или редактор"),
-  ).toBeVisible();
-  expect(
-    screen.queryByRole("dialog", { name: "Переименовать доску" }),
-  ).not.toBeInTheDocument();
 });
 
 it("копирует доску", async () => {

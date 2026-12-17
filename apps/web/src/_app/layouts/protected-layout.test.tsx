@@ -480,6 +480,41 @@ it("не показывает страницу из кэша до заверше
   ).toBeVisible();
 });
 
+it("забывает данные пространств, когда в сессии оказался другой пользователь", async () => {
+  const client = new QueryClient();
+  client.setQueryData(authSessionQueryOptions().queryKey, {
+    username: "Старый профиль",
+    needsProfile: false,
+    email: "old_email@gmail.ru",
+  });
+  const boardsKey = ["workspace", "w-1", "boards"];
+  const boardKey = ["boards", "b-1", "detail"];
+  client.setQueryData(boardsKey, [{ title: "Чужая доска" }]);
+  client.setQueryData(boardKey, { title: "Чужая доска", role: "owner" });
+
+  renderProtected(client);
+
+  expect(
+    await screen.findByRole("complementary", { name: "Рабочее пространство" }),
+  ).toBeVisible();
+  expect(client.getQueryData(boardsKey)).toBeUndefined();
+  expect(client.getQueryData(boardKey)).toBeUndefined();
+});
+
+it("сохраняет данные пространств, если пользователь тот же", async () => {
+  const client = new QueryClient();
+  client.setQueryData(authSessionQueryOptions().queryKey, profile);
+  const boardsKey = ["workspace", "w-1", "boards"];
+  client.setQueryData(boardsKey, [{ title: "Своя доска" }]);
+
+  renderProtected(client);
+
+  expect(
+    await screen.findByRole("complementary", { name: "Рабочее пространство" }),
+  ).toBeVisible();
+  expect(client.getQueryData(boardsKey)).toEqual([{ title: "Своя доска" }]);
+});
+
 it("возвращает ко входу, если сессия закончилась при сохранении имени", async () => {
   let sessionExpired = false;
   server.use(

@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { QueryClient } from "@tanstack/react-query";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
 import {
@@ -11,6 +12,7 @@ import {
   vi,
 } from "vitest";
 
+import { authSessionQueryOptions } from "./auth";
 import { createBoard, readBoard, renameBoard } from "./boards";
 import { ApiRequestError } from "./http";
 
@@ -24,6 +26,7 @@ const board = {
 };
 
 const server = setupServer();
+const client = new QueryClient();
 
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 afterAll(() => server.close());
@@ -56,7 +59,7 @@ it("обновляет сессию на 401 и повторяет запрос"
     }),
   );
 
-  await expect(readBoard(boardId)).resolves.toEqual(board);
+  await expect(readBoard(client, boardId)).resolves.toEqual(board);
 });
 
 it("оставляет 401, если сессию обновить не вышло", async () => {
@@ -75,8 +78,12 @@ it("оставляет 401, если сессию обновить не вышл
     ),
   );
 
-  await expect(readBoard(boardId)).rejects.toMatchObject({ status: 401 });
-  await expect(readBoard(boardId)).rejects.toBeInstanceOf(ApiRequestError);
+  await expect(readBoard(client, boardId)).rejects.toMatchObject({
+    status: 401,
+  });
+  await expect(readBoard(client, boardId)).rejects.toBeInstanceOf(
+    ApiRequestError,
+  );
 });
 
 it("отдаёт статус ответа в ошибке", async () => {
@@ -86,7 +93,9 @@ it("отдаёт статус ответа в ошибке", async () => {
     ),
   );
 
-  const error = await readBoard(boardId).catch((reason: unknown) => reason);
+  const error = await readBoard(client, boardId).catch(
+    (reason: unknown) => reason,
+  );
 
   expect(error).toBeInstanceOf(ApiRequestError);
   expect(error).toMatchObject({ status: 403 });
@@ -104,7 +113,7 @@ it("создаёт доску в пространстве", async () => {
   );
 
   await expect(
-    createBoard(board.workspaceId, { id: boardId, title: "План" }),
+    createBoard(client, board.workspaceId, { id: boardId, title: "План" }),
   ).resolves.toMatchObject({ id: boardId, title: "План" });
 });
 
@@ -117,7 +126,45 @@ it("переименовывает доску JSON-запросом", async () =
     }),
   );
 
-  await expect(renameBoard(boardId, { title: "План" })).resolves.toMatchObject({
+  await expect(
+    renameBoard(client, boardId, { title: "План" }),
+  ).resolves.toMatchObject({
     title: "План",
   });
+});
+
+it.each([
+  [
+    "создание",
+    () =>
+      createBoard(client, board.workspaceId, { id: boardId, title: "План" }),
+  ],
+  ["переименование", () => renameBoard(client, boardId, { title: "План" })],
+])("после итогового 401 на %s перепроверяет сессию", async (_, run) => {
+  server.use(
+    http.post(
+      `*/api/workspaces/${board.workspaceId}/boards`,
+      () => new HttpResponse(null, { status: 401 }),
+    ),
+    http.patch(
+      `*/api/boards/${boardId}`,
+      () => new HttpResponse(null, { status: 401 }),
+    ),
+    http.get(
+      "*/api/auth/session",
+      () => new HttpResponse(null, { status: 401 }),
+    ),
+    http.post(
+      "*/api/auth/refresh",
+      () => new HttpResponse(null, { status: 401 }),
+    ),
+  );
+  const invalidate = vi.spyOn(client, "invalidateQueries");
+
+  await expect(run()).rejects.toMatchObject({ status: 401 });
+
+  expect(invalidate).toHaveBeenCalledWith(
+    { queryKey: authSessionQueryOptions().queryKey, exact: true },
+    { cancelRefetch: false },
+  );
 });

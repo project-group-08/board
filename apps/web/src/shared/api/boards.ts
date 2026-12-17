@@ -13,7 +13,7 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 
-import { ApiRequestError, apiFetch, jsonBody, sessionFetch } from "./http";
+import { ApiRequestError, jsonBody, sessionFetch } from "./http";
 import { workspaceKeys } from "./workspaces";
 
 export const boardKeys = {
@@ -44,29 +44,45 @@ function retryUnlessClientError(failures: number, error: Error) {
   );
 }
 
-export async function readBoard(boardId: string) {
-  const response = await apiFetch(boardPath(boardId));
+export async function readBoard(
+  client: QueryClient,
+  boardId: string,
+  signal?: AbortSignal,
+) {
+  const response = await sessionFetch(client, boardPath(boardId), { signal });
   return BoardSchema.parse(await response.json());
 }
 
 export function boardQueryOptions(boardId: string) {
   return queryOptions({
     queryKey: boardKeys.detail(boardId),
-    queryFn: () => readBoard(boardId),
+    queryFn: ({ client, signal }) => readBoard(client, boardId, signal),
     retry: retryUnlessClientError,
   });
 }
 
-export async function createBoard(workspaceId: string, body: CreateBoard) {
-  const response = await apiFetch(workspaceBoardsPath(workspaceId), {
-    method: "POST",
-    ...jsonBody(body),
-  });
+export async function createBoard(
+  client: QueryClient,
+  workspaceId: string,
+  body: CreateBoard,
+) {
+  const response = await sessionFetch(
+    client,
+    workspaceBoardsPath(workspaceId),
+    {
+      method: "POST",
+      ...jsonBody(body),
+    },
+  );
   return BoardSchema.parse(await response.json());
 }
 
-export async function renameBoard(boardId: string, body: UpdateBoard) {
-  const response = await apiFetch(boardPath(boardId), {
+export async function renameBoard(
+  client: QueryClient,
+  boardId: string,
+  body: UpdateBoard,
+) {
+  const response = await sessionFetch(client, boardPath(boardId), {
     method: "PATCH",
     ...jsonBody(body),
   });
