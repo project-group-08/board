@@ -6,6 +6,26 @@ export const CreateBoardSchema = z.object({
 
 export type CreateBoard = z.infer<typeof CreateBoardSchema>;
 
+export const CreateBoardResponseSchema = z.object({
+  id: z.uuid(),
+  workspace_id: z.uuid(),
+  name: z.string(),
+  created_by: z.number().int(),
+  created_at: z.iso.datetime(),
+  updated_at: z.iso.datetime(),
+  deleted_at: z.iso.datetime().nullable(),
+});
+
+export const WorkspaceBoardsResponseSchema = z.object({
+  boards: z.array(
+    z.object({
+      id: z.uuid(),
+      title: z.string(),
+      updatedAt: z.iso.datetime(),
+    }),
+  ),
+});
+
 export const TrashedBoardSchema = z.object({
   id: z.uuid(),
   title: z.string(),
