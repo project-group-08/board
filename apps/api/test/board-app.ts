@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { Test } from "@nestjs/testing";
+import type { BoardRole } from "@tabula/contracts/common";
 import { vi } from "vitest";
 import * as Y from "yjs";
 
@@ -295,7 +296,7 @@ export function mockDatabase(
       !current ||
       (where.deleted_at === null && current.deleted_at !== null)
     ) {
-      return Promise.reject(notFound());
+      return Promise.reject(prismaError("P2025"));
     }
     const row = { ...current, ...data };
     boards.set(row.id, row);
@@ -336,7 +337,7 @@ export function mockDatabase(
         ([field, value]) => current[field as keyof AssetRow] !== value,
       )
     ) {
-      return Promise.reject(notFound());
+      return Promise.reject(prismaError("P2025"));
     }
     const row = { ...current, ...data };
     assets.set(row.id, row);
@@ -403,6 +404,24 @@ export function mockDatabase(
               row.created_at < stale.created_at.lt),
         )
         .map(({ id, path }) => ({ id, path })),
+    );
+  };
+  const commentRoles = new Set<BoardRole>(["owner", "editor", "viewer"]);
+  const findRolePermission = ({
+    where,
+  }: {
+    where: {
+      role_code_permission_code: {
+        role_code: BoardRole;
+        permission_code: string;
+      };
+    };
+  }) => {
+    const { role_code, permission_code } = where.role_code_permission_code;
+    return Promise.resolve(
+      permission_code === "board.comment.create" && commentRoles.has(role_code)
+        ? { role_code }
+        : null,
     );
   };
   // id сессии совпадает с id пользователя: у каждого в тестах одна сессия.
@@ -494,7 +513,11 @@ export function mockDatabase(
       >
     >;
   }) => {
-    const thread = { ...threads.get(where.id)!, ...data };
+    const current = threads.get(where.id);
+    if (!current) {
+      return Promise.reject(prismaError("P2025"));
+    }
+    const thread = { ...current, ...data };
     threads.set(thread.id, thread);
     return Promise.resolve(withRelations(thread));
   };
@@ -508,6 +531,12 @@ export function mockDatabase(
     if (messages.has(data.id)) {
       return Promise.reject(uniqueViolation());
     }
+    if (
+      !threads.has(data.thread_id) ||
+      (data.reply_to_id !== null && !messages.has(data.reply_to_id))
+    ) {
+      return Promise.reject(prismaError("P2003"));
+    }
     const message = { ...data, created_at: now(), edited_at: null };
     messages.set(message.id, message);
     return Promise.resolve(message);
@@ -519,7 +548,11 @@ export function mockDatabase(
     where: { id: string };
     data: Pick<MessageRow, "text" | "edited_at">;
   }) => {
-    const message = { ...messages.get(where.id)!, ...data };
+    const current = messages.get(where.id);
+    if (!current) {
+      return Promise.reject(prismaError("P2025"));
+    }
+    const message = { ...current, ...data };
     messages.set(message.id, message);
     return Promise.resolve(message);
   };
@@ -583,10 +616,14 @@ export function mockDatabase(
     assets,
     revokedSessions,
     boards,
+    commentRoles,
     members,
     boardMembers,
     workspaceMember: {
       findUnique: vi.fn<typeof findMember>(findMember),
+    },
+    rolePermission: {
+      findUnique: vi.fn<typeof findRolePermission>(findRolePermission),
     },
     boardMember: {
       findUnique: vi.fn<typeof findBoardMember>(findBoardMember),
@@ -595,7 +632,6 @@ export function mockDatabase(
       findFirst: vi.fn<typeof findWorkspace>(findWorkspace),
       deleteMany: vi.fn<typeof deleteWorkspaces>(deleteWorkspaces),
     },
-    $queryRaw: vi.fn<() => Promise<unknown[]>>().mockResolvedValue([]),
     board: {
       findFirst: vi.fn<typeof findBoard>(findBoard),
       findUnique: vi.fn<typeof findBoardById>(findBoardById),
@@ -615,6 +651,14 @@ export function mockDatabase(
       findUnique: vi.fn<typeof findSession>(findSession),
       findFirst: vi.fn<typeof findActiveSession>(findActiveSession),
     },
+    $queryRaw: vi
+      .fn<
+        (
+          query: TemplateStringsArray,
+          ...values: unknown[]
+        ) => Promise<unknown[]>
+      >()
+      .mockResolvedValue([]),
     commentThread: {
       findMany: vi.fn<typeof findThreads>(findThreads),
       findUnique: vi.fn<typeof findThread>(findThread),
@@ -635,9 +679,9 @@ export function mockDatabase(
   };
 }
 
-function notFound() {
-  return new Prisma.PrismaClientKnownRequestError("Not found", {
-    code: "P2025",
+function prismaError(code: "P2003" | "P2025") {
+  return new Prisma.PrismaClientKnownRequestError(code, {
+    code,
     clientVersion: "test",
   });
 }

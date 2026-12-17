@@ -14,7 +14,7 @@ const CoordinateSchema = z.number().finite();
 // Значок держится за элемент со смещением от него. Координаты на доске нужны,
 // если элемента нет или его удалили.
 export const CommentAnchorSchema = z.object({
-  elementId: z.string().min(1).max(100).nullable(),
+  elementId: z.string().min(1).max(100).refine(hasNoNullChar).nullable(),
   dx: CoordinateSchema,
   dy: CoordinateSchema,
   x: CoordinateSchema,
