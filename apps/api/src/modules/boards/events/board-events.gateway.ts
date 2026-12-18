@@ -40,6 +40,8 @@ type EventsSocket = Socket<
 const SUBSCRIBES_PER_SECOND = 5;
 const SUBSCRIBES_BURST = 20;
 
+type PendingSubscribes = { count: number; cancelled: boolean };
+
 @WebSocketGateway({
   namespace: BOARD_EVENTS_NAMESPACE,
   serveClient: false,
@@ -61,7 +63,7 @@ export class BoardEventsGateway implements OnGatewayInit, OnGatewayConnection {
   handleConnection(socket: EventsSocket) {
     this.auth.watch(socket, () => undefined);
     const limiter = new RateLimiter(SUBSCRIBES_PER_SECOND, SUBSCRIBES_BURST);
-    const unsubscribes = new Map<string, number>();
+    const pending = new Map<string, PendingSubscribes>();
     socket.on("board:subscribe", (raw, reply) => {
       if (!limiter.take()) {
         if (typeof reply === "function") {
@@ -69,13 +71,17 @@ export class BoardEventsGateway implements OnGatewayInit, OnGatewayConnection {
         }
         return;
       }
-      void this.subscribe(socket, raw, reply, unsubscribes);
+      void this.subscribe(socket, raw, reply, pending);
     });
     socket.on("board:unsubscribe", (raw) => {
       const message = BoardSubscriptionSchema.safeParse(raw);
       if (message.success) {
         const { boardId } = message.data;
-        unsubscribes.set(boardId, (unsubscribes.get(boardId) ?? 0) + 1);
+        const subscribes = pending.get(boardId);
+        if (subscribes) {
+          subscribes.cancelled = true;
+          pending.delete(boardId);
+        }
         void socket.leave(boardEventsChannel(boardId));
       }
     });
@@ -85,7 +91,7 @@ export class BoardEventsGateway implements OnGatewayInit, OnGatewayConnection {
     socket: EventsSocket,
     raw: unknown,
     reply: (reply: BoardSubscriptionReply) => void,
-    unsubscribes: ReadonlyMap<string, number>,
+    pending: Map<string, PendingSubscribes>,
   ) {
     if (typeof reply !== "function") {
       return;
@@ -99,10 +105,12 @@ export class BoardEventsGateway implements OnGatewayInit, OnGatewayConnection {
 
     const { boardId } = message.data;
     const channel = boardEventsChannel(boardId);
-    const unsubscribed = unsubscribes.get(boardId) ?? 0;
+    const subscribes = pending.get(boardId) ?? { count: 0, cancelled: false };
+    pending.set(boardId, subscribes);
+    subscribes.count += 1;
     try {
       await this.boards.getAccess(socket.data.user, boardId);
-      if ((unsubscribes.get(boardId) ?? 0) !== unsubscribed) {
+      if (subscribes.cancelled) {
         reply({ ok: false, error: "Подписку отменили" });
         return;
       }
@@ -113,7 +121,11 @@ export class BoardEventsGateway implements OnGatewayInit, OnGatewayConnection {
           await socket.leave(channel);
           throw error;
         });
-      reply({ ok: true, role });
+      reply(
+        subscribes.cancelled
+          ? { ok: false, error: "Подписку отменили" }
+          : { ok: true, role },
+      );
     } catch (error) {
       if (!(error instanceof HttpException)) {
         this.logger.error(
@@ -128,6 +140,11 @@ export class BoardEventsGateway implements OnGatewayInit, OnGatewayConnection {
             ? "Доска не найдена"
             : "Не удалось подписаться",
       });
+    } finally {
+      subscribes.count -= 1;
+      if (subscribes.count === 0 && pending.get(boardId) === subscribes) {
+        pending.delete(boardId);
+      }
     }
   }
 }

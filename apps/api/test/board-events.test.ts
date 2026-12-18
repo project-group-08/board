@@ -167,6 +167,49 @@ it("отменяет подписку, если отписка пришла ра
   await expect(heard).resolves.toBe(true);
 });
 
+it("отменяет подписку, если отписка пришла во время второй проверки доступа", async () => {
+  app = await setupBoardApp(mockDatabase());
+  const socket = await connectSocket(
+    app.origin,
+    sessionCookie,
+    BOARD_EVENTS_NAMESPACE,
+  );
+  const boards = app.get(BoardsService);
+  const getAccess = boards.getAccess.bind(boards);
+  vi.spyOn(boards, "getAccess")
+    .mockImplementationOnce(getAccess)
+    .mockImplementationOnce(async (...args) => {
+      socket.emit("board:unsubscribe", { boardId });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return getAccess(...args);
+    });
+
+  await expect(
+    socket.timeout(2000).emitWithAck("board:subscribe", { boardId }),
+  ).resolves.toEqual({ ok: false, error: "Подписку отменили" });
+  const heard = silence(socket, "board:meta-changed");
+  expect((await rename("Ретро")).status).toBe(200);
+  await expect(heard).resolves.toBe(true);
+});
+
+it("не запоминает отписки от досок без подписки", async () => {
+  app = await setupBoardApp(mockDatabase());
+  const socket = await connectSocket(
+    app.origin,
+    sessionCookie,
+    BOARD_EVENTS_NAMESPACE,
+  );
+  const others = Array.from({ length: 3 }, () => crypto.randomUUID());
+  const set = vi.spyOn(Map.prototype, "set");
+
+  for (const other of others) {
+    socket.emit("board:unsubscribe", { boardId: other });
+  }
+  await socket.timeout(2000).emitWithAck("board:subscribe", { boardId });
+
+  expect(set.mock.calls.filter(([key]) => others.includes(key))).toEqual([]);
+});
+
 it("не подписывает на доску, доступ к которой закрыли во время подписки", async () => {
   app = await setupBoardApp(mockDatabase());
   const boards = app.get(BoardsService);
