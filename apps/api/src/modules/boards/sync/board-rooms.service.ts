@@ -166,6 +166,7 @@ export class BoardRoomsService {
   private restoreExceedsLimit(room: BoardRoom, snapshot: Uint8Array) {
     const before = Y.encodeStateAsUpdate(room.document);
     const copy = new Y.Doc();
+    copy.clientID = room.document.clientID;
     try {
       Y.applyUpdate(copy, before);
       restoreDocument(copy, snapshot, null);
