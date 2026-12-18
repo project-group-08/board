@@ -20,11 +20,13 @@ function Example() {
         id: "8aee5cc0-dedf-4ced-8f91-79c2fd3bbf34",
         name: "Проектная группа",
         memberCount: 8,
+        personal: false,
       },
       {
         id: "97c64a2d-c26a-4f4a-9bcb-68f822dd1a45",
         name: "Личное пространство",
         memberCount: 1,
+        personal: true,
       },
     ];
     const client = new QueryClient();
@@ -35,7 +37,12 @@ function Example() {
     client.setQueryData(options.queryKey, workspaces);
 
     function create({ name }: CreateWorkspace) {
-      const workspace = { id: crypto.randomUUID(), name, memberCount: 1 };
+      const workspace = {
+        id: crypto.randomUUID(),
+        name,
+        memberCount: 1,
+        personal: false,
+      };
       workspaces = [...workspaces, workspace];
       return Promise.resolve(workspace);
     }

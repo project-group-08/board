@@ -31,7 +31,10 @@ export const WorkspaceSummarySchema = z.object({
   id: z.uuid(),
   name: z.string(),
   memberCount: z.number().int().nonnegative(),
+  personal: z.boolean().default(false),
 });
+
+export type WorkspaceSummary = z.infer<typeof WorkspaceSummarySchema>;
 
 export const GetWorkspacesResponseSchema = z.object({
   workspaces: z.array(WorkspaceSummarySchema),
