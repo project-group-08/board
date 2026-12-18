@@ -72,6 +72,35 @@ it("отключает сокет после срока сессии, если �
   expect(disconnect).toHaveBeenCalledWith(true);
 });
 
+it("отключает сокет после срока сессии, пока проверка сессии висит", async () => {
+  vi.useFakeTimers();
+  const activeUntil = vi
+    .fn<SessionService["activeUntil"]>()
+    .mockReturnValue(new Promise(() => undefined));
+  const auth = authenticator(
+    { SOCKET_SESSION_CHECK_MS: "1000" },
+    { activeUntil },
+  );
+  const expired = vi.fn<() => void>();
+  const disconnect = vi.fn<(close: boolean) => void>();
+
+  auth.watch(
+    {
+      data: { sessionId: "1", sessionExpiresAt: Date.now() + 2_500 },
+      once: () => undefined,
+      disconnect,
+    },
+    expired,
+  );
+
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(disconnect).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(expired).toHaveBeenCalledOnce();
+  expect(disconnect).toHaveBeenCalledWith(true);
+  expect(activeUntil).toHaveBeenCalledOnce();
+});
+
 it("пишет в лог сбой проверки подключения, но не отказ в доступе", async () => {
   const warn = vi.spyOn(Logger.prototype, "warn").mockReturnValue(undefined);
   const requireSession = vi.fn<SessionService["requireSession"]>();
