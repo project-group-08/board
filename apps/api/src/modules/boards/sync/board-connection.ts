@@ -249,7 +249,7 @@ export class BoardConnection {
   }
 
   private watchAccess() {
-    if (this.accessTimer) {
+    if (this.accessTimer || this.closed) {
       return;
     }
     this.accessTimer = setInterval(() => {

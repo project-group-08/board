@@ -98,31 +98,51 @@ export class SocketAuthenticator {
     }
 
     let expiresAt = socket.data.sessionExpiresAt ?? 0;
-    const expire = () => {
+    let checking = false;
+    let stopped = false;
+    const stop = () => {
+      stopped = true;
       clearInterval(timer);
-      onExpired();
-      socket.disconnect(true);
+    };
+    const expire = () => {
+      if (!stopped) {
+        stop();
+        onExpired();
+        socket.disconnect(true);
+      }
     };
     const timer = setInterval(() => {
-      this.sessions.activeUntil(BigInt(sessionId)).then(
-        (until) => {
-          if (until) {
-            expiresAt = until.getTime();
-          } else {
-            expire();
-          }
-        },
-        (error: unknown) => {
-          // База недоступна: не рвём соединения всем сразу, проверим в следующий раз.
-          this.logger.warn(`Не удалось проверить сессию: ${String(error)}`);
-          if (Date.now() >= expiresAt) {
-            expire();
-          }
-        },
-      );
+      if (checking) {
+        if (Date.now() >= expiresAt) {
+          expire();
+        }
+        return;
+      }
+      checking = true;
+      this.sessions
+        .activeUntil(BigInt(sessionId))
+        .finally(() => {
+          checking = false;
+        })
+        .then(
+          (until) => {
+            if (until) {
+              expiresAt = until.getTime();
+            } else {
+              expire();
+            }
+          },
+          (error: unknown) => {
+            // База недоступна: не рвём соединения всем сразу, проверим в следующий раз.
+            this.logger.warn(`Не удалось проверить сессию: ${String(error)}`);
+            if (Date.now() >= expiresAt) {
+              expire();
+            }
+          },
+        );
     }, this.checkEvery);
     timer.unref();
-    socket.once("disconnect", () => clearInterval(timer));
+    socket.once("disconnect", stop);
   }
 }
 
