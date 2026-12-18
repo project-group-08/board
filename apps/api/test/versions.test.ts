@@ -252,6 +252,59 @@ it("восстанавливает версию, даже если доску в
   expect(reopened.getMap("apeiro:elements").get("sticky")).toBe("Было");
 });
 
+it("не применяет восстановление повторно, если комната закрылась после его записи", async () => {
+  let restoreWritten!: () => void;
+  const restoreHeld = new Promise<void>((resolve) => {
+    restoreWritten = resolve;
+  });
+  let releaseRestore!: () => void;
+  const restoreReleased = new Promise<void>((resolve) => {
+    releaseRestore = resolve;
+  });
+  class FailingCompactionStore extends InMemoryBoardDocumentStore {
+    holdAppend = false;
+
+    override async appendUpdate(boardId: string, update: Uint8Array) {
+      await super.appendUpdate(boardId, update);
+      if (this.holdAppend) {
+        this.holdAppend = false;
+        restoreWritten();
+        await restoreReleased;
+      }
+    }
+
+    override compactJournal() {
+      return Promise.reject(new Error("Склейка не удалась"));
+    }
+  }
+  const store = new FailingCompactionStore();
+  await store.saveVersion(
+    boardId,
+    Y.encodeStateAsUpdate(documentWith("Было")),
+    [{ userId: ownerId, edits: 1 }],
+  );
+  const old = store.versions[0]!;
+  app = await setupBoardApp(mockDatabase(), store);
+  const { document } = await joinBoard(app.origin);
+  const room = await app.get(BoardRoomsService).open(boardId);
+  room.journalLength = 1_000;
+
+  store.holdAppend = true;
+  const response = restore(old.id);
+  await restoreHeld;
+  document.getMap("apeiro:elements").set("note", "Новая");
+  await vi.waitFor(() =>
+    expect(room.document.getMap("apeiro:elements").get("note")).toBe("Новая"),
+  );
+  releaseRestore();
+
+  expect((await response).status).toBe(503);
+  const { document: reopened } = await joinBoard(app.origin);
+  const elements = reopened.getMap("apeiro:elements");
+  expect(elements.get("sticky")).toBe("Было");
+  expect(elements.get("note")).toBe("Новая");
+});
+
 it("не даёт наблюдателю восстановить версию", async () => {
   const store = new InMemoryBoardDocumentStore();
   await store.saveVersion(boardId, Y.encodeStateAsUpdate(new Y.Doc()), []);
