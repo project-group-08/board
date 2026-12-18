@@ -33,7 +33,7 @@ afterEach(async () => {
   vi.unstubAllEnvs();
 });
 
-async function subscribe(cookie = sessionCookie) {
+async function subscribe(cookie = sessionCookie, id = boardId) {
   const socket = await connectSocket(
     app!.origin,
     cookie,
@@ -41,7 +41,7 @@ async function subscribe(cookie = sessionCookie) {
   );
   const result: unknown = await socket
     .timeout(2000)
-    .emitWithAck("board:subscribe", { boardId });
+    .emitWithAck("board:subscribe", { boardId: id });
   return { socket, result };
 }
 
@@ -85,6 +85,23 @@ it("сообщает подписчикам о переименовании", as
   });
 
   await expect(changed).resolves.toEqual({ boardId, title: "Ретро" });
+});
+
+it("подписывает и отписывает по id доски в верхнем регистре", async () => {
+  app = await setupBoardApp(mockDatabase());
+  const { socket } = await subscribe(sessionCookie, boardId.toUpperCase());
+
+  const changed = next<unknown>(socket, "board:meta-changed");
+  expect((await rename("Ретро")).status).toBe(200);
+  await expect(changed).resolves.toEqual({ boardId, title: "Ретро" });
+
+  socket.emit("board:unsubscribe", { boardId: boardId.toUpperCase() });
+  await socket
+    .timeout(2000)
+    .emitWithAck("board:subscribe", { boardId: crypto.randomUUID() });
+  const heard = silence(socket, "board:meta-changed");
+  expect((await rename("Итоги")).status).toBe(200);
+  await expect(heard).resolves.toBe(true);
 });
 
 it("при отзыве доступа шлёт access:changed и отключает от документа", async () => {

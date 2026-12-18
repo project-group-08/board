@@ -206,11 +206,11 @@ export function mockDatabase(
   const assets = new Map<string, AssetRow>();
 
   const findBoard = ({ where }: { where: { id: string } }) => {
-    const row = boards.get(where.id);
+    const row = boards.get(where.id.toLowerCase());
     return Promise.resolve(row?.deleted_at === null ? row : null);
   };
   const findBoardById = ({ where }: { where: { id: string } }) =>
-    Promise.resolve(boards.get(where.id) ?? null);
+    Promise.resolve(boards.get(where.id.toLowerCase()) ?? null);
   const createBoard = ({
     data,
   }: {
