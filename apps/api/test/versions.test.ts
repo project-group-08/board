@@ -4,6 +4,7 @@ import { BOARD_EVENTS_NAMESPACE } from "@tabula/contracts/ws";
 import { afterEach, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 
+import { BoardRoomsService } from "../src/modules/boards/sync/board-rooms.service.js";
 import {
   InMemoryBoardDocumentStore,
   appOrigin,
@@ -337,6 +338,35 @@ it("не восстанавливает версию, после которой 
   const current = new Y.Doc();
   Y.applyUpdate(current, state!);
   expect(current.getMap("apeiro:elements").get("sticky")).toBe("Стало");
+});
+
+it("не восстанавливает версию, если доска выросла, пока сохранялась текущая", async () => {
+  const store = new InMemoryBoardDocumentStore();
+  await store.saveVersion(
+    boardId,
+    Y.encodeStateAsUpdate(
+      documentWith("x".repeat(BOARD_DOCUMENT_MAX_BYTES - 1000)),
+    ),
+    [{ userId: ownerId, edits: 1 }],
+  );
+  store.snapshot = Y.encodeStateAsUpdate(documentWith("Стало"));
+  app = await setupBoardApp(mockDatabase(), store);
+  const owner = await joinBoard(app.origin);
+  const applied = vi.spyOn(app.get(BoardRoomsService), "applyClientUpdate");
+  const key = "k".repeat(5000);
+  const saveVersion = store.saveVersion.bind(store);
+  vi.spyOn(store, "saveVersion").mockImplementationOnce(async (...args) => {
+    owner.document.getMap("apeiro:elements").set(key, "Добавили");
+    await vi.waitFor(() => expect(applied).toHaveReturned());
+    return saveVersion(...args);
+  });
+
+  expect((await restore(store.versions[0]!.id)).status).toBe(409);
+
+  const { document } = await joinBoard(app.origin);
+  const elements = document.getMap("apeiro:elements");
+  expect(elements.get("sticky")).toBe("Стало");
+  expect(elements.get(key)).toBe("Добавили");
 });
 
 it("при уходе последнего участника сохраняет версию с правками, которых нет в последней версии", async () => {

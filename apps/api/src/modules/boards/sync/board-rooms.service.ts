@@ -235,6 +235,10 @@ export class BoardRoomsService {
           return;
         }
         await this.saveVersion(room);
+        tooLarge = this.restoreExceedsLimit(room, version.snapshot);
+        if (tooLarge) {
+          return;
+        }
         const origin: RestoreOrigin = { restoredBy: restoredBy.id };
         restoreDocument(room.document, version.snapshot, origin);
       });
