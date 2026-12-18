@@ -5,6 +5,7 @@ import { NestFactory } from "@nestjs/core";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 
 import { AppModule } from "./app.module.js";
+import { setupSwagger } from "./common/swagger.js";
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
@@ -15,6 +16,9 @@ async function bootstrap() {
   }
 
   app.setGlobalPrefix("api");
+  if (config.get<string>("NODE_ENV") !== "production") {
+    setupSwagger(app);
+  }
   app.enableShutdownHooks();
 
   const host = "0.0.0.0";
