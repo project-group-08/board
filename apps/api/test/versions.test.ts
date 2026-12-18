@@ -370,7 +370,7 @@ it("не восстанавливает версию, если доска выр
   expect(elements.get(key)).toBe("Добавили");
 });
 
-it("восстанавливает версию, после которой доска ровно по лимиту", async () => {
+it("восстанавливает версию, после которой доска ровно по лимиту, и повторно в той же комнате", async () => {
   const store = new InMemoryBoardDocumentStore();
   store.snapshot = Y.encodeStateAsUpdate(documentWith("Стало"));
   app = await setupBoardApp(mockDatabase(), store);
@@ -379,24 +379,27 @@ it("восстанавливает версию, после которой до�
   room.document.clientID = 1;
   const restoredSize = (snapshot: Uint8Array) => {
     const copy = new Y.Doc();
-    copy.clientID = room.document.clientID;
     Y.applyUpdate(copy, Y.encodeStateAsUpdate(room.document));
+    copy.clientID = room.document.clientID;
     restoreDocument(copy, snapshot, null);
     return Y.encodeStateAsUpdate(copy).byteLength;
   };
-  const versionOf = (length: number) =>
-    Y.encodeStateAsUpdate(documentWith("x".repeat(length)));
-  let length = BOARD_DOCUMENT_MAX_BYTES - restoredSize(versionOf(0));
-  length -= restoredSize(versionOf(length)) - BOARD_DOCUMENT_MAX_BYTES;
-  const snapshot = versionOf(length);
-  expect(restoredSize(snapshot)).toBe(BOARD_DOCUMENT_MAX_BYTES);
-  await store.saveVersion(boardId, snapshot, [{ userId: ownerId, edits: 1 }]);
 
-  expect((await restore(store.versions[0]!.id)).status).toBe(204);
+  for (const fill of ["x", "y"]) {
+    const versionOf = (length: number) =>
+      Y.encodeStateAsUpdate(documentWith(fill.repeat(length)));
+    let length = BOARD_DOCUMENT_MAX_BYTES - restoredSize(versionOf(0));
+    length -= restoredSize(versionOf(length)) - BOARD_DOCUMENT_MAX_BYTES;
+    const snapshot = versionOf(length);
+    expect(restoredSize(snapshot)).toBe(BOARD_DOCUMENT_MAX_BYTES);
+    await store.saveVersion(boardId, snapshot, [{ userId: ownerId, edits: 1 }]);
 
-  expect(Y.encodeStateAsUpdate(room.document).byteLength).toBe(
-    BOARD_DOCUMENT_MAX_BYTES,
-  );
+    expect((await restore(store.versions.at(-1)!.id)).status).toBe(204);
+
+    expect(Y.encodeStateAsUpdate(room.document).byteLength).toBe(
+      BOARD_DOCUMENT_MAX_BYTES,
+    );
+  }
 });
 
 it("при уходе последнего участника сохраняет версию с правками, которых нет в последней версии", async () => {

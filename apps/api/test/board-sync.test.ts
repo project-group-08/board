@@ -72,8 +72,8 @@ function connect(cookie = sessionCookie) {
   return connectSocket(server(), cookie);
 }
 
-function join(cookie = sessionCookie) {
-  return joinBoard(server(), cookie);
+function join(cookie = sessionCookie, roomId = boardId) {
+  return joinBoard(server(), cookie, roomId);
 }
 
 it("не пускает без сессии и с чужого Origin", async () => {
@@ -104,6 +104,25 @@ it("сохраняет правку до рассылки и доставляе�
   await vi.waitFor(() => {
     expect(second.document.getMap("elements").get("sticky")).toBe("Идея");
   });
+});
+
+it("пускает по id доски в верхнем регистре в ту же комнату", async () => {
+  await start();
+  const first = await join();
+  const second = await join(sessionCookie, boardId.toUpperCase());
+  const closed = next<string>(second.socket, "apeiro:error");
+
+  first.document.getMap("elements").set("sticky", "Идея");
+  await vi.waitFor(() => {
+    expect(second.document.getMap("elements").get("sticky")).toBe("Идея");
+  });
+
+  const response = await fetch(`${app!.url}/boards/${boardId}`, {
+    method: "DELETE",
+    headers: { Origin: appOrigin, Cookie: sessionCookie },
+  });
+  expect(response.status).toBe(204);
+  await expect(closed).resolves.toBe("Доску удалили");
 });
 
 it("отдаёт при входе сохранённое состояние доски", async () => {

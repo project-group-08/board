@@ -80,7 +80,7 @@ export class BoardEventsGateway implements OnGatewayInit, OnGatewayConnection {
     socket.on("board:unsubscribe", (raw) => {
       const message = BoardSubscriptionSchema.safeParse(raw);
       if (message.success) {
-        const { boardId } = message.data;
+        const boardId = message.data.boardId.toLowerCase();
         const subscribes = pending.get(boardId);
         if (subscribes) {
           subscribes.cancelled = true;
@@ -107,7 +107,7 @@ export class BoardEventsGateway implements OnGatewayInit, OnGatewayConnection {
       return;
     }
 
-    const { boardId } = message.data;
+    const boardId = message.data.boardId.toLowerCase();
     const subscribes = pending.get(boardId) ?? {
       count: 0,
       cancelled: false,
