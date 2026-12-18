@@ -1,4 +1,5 @@
 import {
+  ConflictException,
   Inject,
   Injectable,
   Logger,
@@ -162,6 +163,19 @@ export class BoardRoomsService {
     return exceedsDocumentSize(room.document, update, BOARD_DOCUMENT_MAX_BYTES);
   }
 
+  private restoreExceedsLimit(room: BoardRoom, snapshot: Uint8Array) {
+    const before = Y.encodeStateAsUpdate(room.document);
+    const copy = new Y.Doc();
+    try {
+      Y.applyUpdate(copy, before);
+      restoreDocument(copy, snapshot, null);
+      const after = Y.encodeStateAsUpdate(copy).byteLength;
+      return after > BOARD_DOCUMENT_MAX_BYTES && after > before.byteLength;
+    } finally {
+      copy.destroy();
+    }
+  }
+
   applyClientAwareness(
     room: BoardRoom,
     update: Uint8Array,
@@ -214,7 +228,12 @@ export class BoardRoomsService {
       if (room.closed) {
         continue;
       }
+      let tooLarge = false;
       room.enqueue(async () => {
+        tooLarge = this.restoreExceedsLimit(room, version.snapshot);
+        if (tooLarge) {
+          return;
+        }
         await this.saveVersion(room);
         const origin: RestoreOrigin = { restoredBy: restoredBy.id };
         restoreDocument(room.document, version.snapshot, origin);
@@ -223,6 +242,12 @@ export class BoardRoomsService {
 
       if (room.closed) {
         continue;
+      }
+      if (tooLarge) {
+        this.releaseIfEmpty(room);
+        throw new ConflictException(
+          "После восстановления доска будет слишком большой",
+        );
       }
 
       this.events.emit(boardId, "board:version-restored", {

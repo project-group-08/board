@@ -1,4 +1,4 @@
-import { NotFoundException } from "@nestjs/common";
+import { Logger, NotFoundException } from "@nestjs/common";
 import { BOARD_EVENTS_NAMESPACE } from "@tabula/contracts/ws";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -190,6 +190,37 @@ it("отменяет подписку, если отписка пришла во
   const heard = silence(socket, "board:meta-changed");
   expect((await rename("Ретро")).status).toBe(200);
   await expect(heard).resolves.toBe(true);
+});
+
+it("не отписывает новую подписку, когда отменённая падает", async () => {
+  vi.spyOn(Logger.prototype, "error").mockReturnValue(undefined);
+  app = await setupBoardApp(mockDatabase());
+  const socket = await connectSocket(
+    app.origin,
+    sessionCookie,
+    BOARD_EVENTS_NAMESPACE,
+  );
+  const boards = app.get(BoardsService);
+  const getAccess = boards.getAccess.bind(boards);
+  let resubscribed: Promise<unknown> | undefined;
+  vi.spyOn(boards, "getAccess")
+    .mockImplementationOnce(getAccess)
+    .mockImplementationOnce(async () => {
+      socket.emit("board:unsubscribe", { boardId });
+      resubscribed = socket
+        .timeout(2000)
+        .emitWithAck("board:subscribe", { boardId });
+      await resubscribed;
+      throw new Error("connection refused");
+    });
+
+  await expect(
+    socket.timeout(2000).emitWithAck("board:subscribe", { boardId }),
+  ).resolves.toEqual({ ok: false, error: "Не удалось подписаться" });
+  await expect(resubscribed).resolves.toEqual({ ok: true, role: "owner" });
+  const changed = next<unknown>(socket, "board:meta-changed");
+  expect((await rename("Ретро")).status).toBe(200);
+  await expect(changed).resolves.toEqual({ boardId, title: "Ретро" });
 });
 
 it("не запоминает отписки от досок без подписки", async () => {
