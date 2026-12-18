@@ -1,3 +1,4 @@
+import { BOARD_DOCUMENT_MAX_BYTES } from "@tabula/contracts/common";
 import { BoardVersionPageSchema } from "@tabula/contracts/http/versions";
 import { BOARD_EVENTS_NAMESPACE } from "@tabula/contracts/ws";
 import { afterEach, expect, it, vi } from "vitest";
@@ -318,6 +319,24 @@ it("перед восстановлением сохраняет правки, �
   const beforeRestore = new Y.Doc();
   Y.applyUpdate(beforeRestore, store.versions[1]!.snapshot);
   expect(beforeRestore.getMap("apeiro:elements").get("sticky")).toBe("Стало");
+});
+
+it("не восстанавливает версию, после которой доска больше лимита", async () => {
+  const store = new InMemoryBoardDocumentStore();
+  await store.saveVersion(
+    boardId,
+    Y.encodeStateAsUpdate(documentWith("x".repeat(BOARD_DOCUMENT_MAX_BYTES))),
+    [{ userId: ownerId, edits: 1 }],
+  );
+  store.snapshot = Y.encodeStateAsUpdate(documentWith("Стало"));
+  app = await setupBoardApp(mockDatabase(), store);
+
+  expect((await restore(store.versions[0]!.id)).status).toBe(409);
+
+  const { state } = await store.load();
+  const current = new Y.Doc();
+  Y.applyUpdate(current, state!);
+  expect(current.getMap("apeiro:elements").get("sticky")).toBe("Стало");
 });
 
 it("при уходе последнего участника сохраняет версию с правками, которых нет в последней версии", async () => {
