@@ -118,7 +118,9 @@ export class BoardEventsGateway implements OnGatewayInit, OnGatewayConnection {
       const { role } = await this.boards
         .getAccess(socket.data.user, boardId)
         .catch(async (error: unknown) => {
-          await socket.leave(channel);
+          if (!subscribes.cancelled) {
+            await socket.leave(channel);
+          }
           throw error;
         });
       reply(
