@@ -1,5 +1,8 @@
 import { NotFoundException } from "@nestjs/common";
-import { BOARD_ELEMENTS_MAX } from "@tabula/contracts/common";
+import {
+  BOARD_DOCUMENT_MAX_BYTES,
+  BOARD_ELEMENTS_MAX,
+} from "@tabula/contracts/common";
 import { presenceColor } from "@tabula/contracts/ws";
 import {
   type BroadcastOperator,
@@ -623,6 +626,29 @@ it("отклоняет правку, после которой документ 
   expect(store.journal).toHaveLength(1);
 });
 
+it("не пропускает сверх лимита правки, которые ждут пропущенную", async () => {
+  const { store } = await start();
+  const socket = await connect();
+  const document = new Y.Doc();
+  await sync(socket, document);
+  const updates: Uint8Array[] = [];
+  document.on("update", (update: Uint8Array) => updates.push(update));
+  const elements = document.getMap("apeiro:elements");
+  elements.set("first", "x");
+  elements.set("second", "y".repeat(5 * 1024 * 1024));
+  elements.set("third", "z".repeat(5 * 1024 * 1024));
+  const [first, second, third] = updates;
+
+  const rejected = next<string>(socket, "apeiro:error");
+  socket.emit("apeiro:update", second);
+  socket.emit("apeiro:update", third);
+  socket.emit("apeiro:update", first);
+
+  await expect(rejected).resolves.toBe("Доска слишком большая");
+  const stored = store.journal.reduce((sum, part) => sum + part.byteLength, 0);
+  expect(stored).toBeLessThanOrEqual(BOARD_DOCUMENT_MAX_BYTES);
+});
+
 it("отключает сокет, у которого копится слишком много необработанных правок", async () => {
   const { app } = await start();
   const { socket } = await join();
@@ -676,6 +702,37 @@ it("отключает молчащий сокет, доступ которог�
     await vi.advanceTimersByTimeAsync(30_000);
 
     await expect(closed).resolves.toBe("Доска не найдена");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("не проверяет доступ сокета, который отключился во время входа", async () => {
+  const { app } = await start(undefined, "viewer");
+  await join();
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+  try {
+    const guest = await connect(guestCookie);
+    const boards = app.get(BoardsService);
+    const getAccess = boards.getAccess.bind(boards);
+    const access = vi
+      .spyOn(boards, "getAccess")
+      .mockImplementationOnce(getAccess)
+      .mockImplementationOnce(async (...args) => {
+        guest.disconnect();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return getAccess(...args);
+      });
+    const syncClient = vi.spyOn(app.get(BoardRoomsService), "syncClient");
+
+    await expect(sync(guest, new Y.Doc())).rejects.toThrow(
+      "socket has been disconnected",
+    );
+    await vi.waitFor(() => expect(syncClient).toHaveBeenCalledOnce());
+    await syncClient.mock.results[0]?.value;
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    expect(access).toHaveBeenCalledTimes(2);
   } finally {
     vi.useRealTimers();
   }
