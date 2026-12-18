@@ -147,7 +147,12 @@ export class BoardRoomsService {
   }
 
   private exceedsDocumentLimit(room: BoardRoom, update: Uint8Array) {
-    if (room.documentBytes + update.byteLength <= BOARD_DOCUMENT_MAX_BYTES) {
+    const { pendingStructs, pendingDs } = room.document.store;
+    if (
+      pendingStructs === null &&
+      pendingDs === null &&
+      room.documentBytes + update.byteLength <= BOARD_DOCUMENT_MAX_BYTES
+    ) {
       return false;
     }
     room.documentBytes = Y.encodeStateAsUpdate(room.document).byteLength;
