@@ -104,7 +104,8 @@ export class BoardConnection {
       if (!request.success) {
         throw new BoardSyncError("Неверный запрос синхронизации");
       }
-      const { roomId, clientId } = request.data;
+      const { clientId } = request.data;
+      const roomId = request.data.roomId.toLowerCase();
       const update = toBytes(request.data.update, BOARD_DOCUMENT_MAX_BYTES);
       if (
         this.room &&

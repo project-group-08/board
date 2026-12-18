@@ -52,10 +52,14 @@ export function sync(socket: Socket, document: Y.Doc, roomId = boardId) {
 }
 
 // Входит на доску так же, как клиент Apeiro: синхронизация, затем свои апдейты в сокет.
-export async function joinBoard(server: string, cookie = sessionCookie) {
+export async function joinBoard(
+  server: string,
+  cookie = sessionCookie,
+  roomId = boardId,
+) {
   const socket = await connectSocket(server, cookie);
   const document = new Y.Doc();
-  const reply = await sync(socket, document);
+  const reply = await sync(socket, document, roomId);
   if (!reply.ok) {
     throw new Error(reply.error);
   }
