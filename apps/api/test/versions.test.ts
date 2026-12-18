@@ -1,3 +1,4 @@
+import { restoreDocument } from "@tabula/board-doc";
 import { BOARD_DOCUMENT_MAX_BYTES } from "@tabula/contracts/common";
 import { BoardVersionPageSchema } from "@tabula/contracts/http/versions";
 import { BOARD_EVENTS_NAMESPACE } from "@tabula/contracts/ws";
@@ -367,6 +368,35 @@ it("не восстанавливает версию, если доска выр
   const elements = document.getMap("apeiro:elements");
   expect(elements.get("sticky")).toBe("Стало");
   expect(elements.get(key)).toBe("Добавили");
+});
+
+it("восстанавливает версию, после которой доска ровно по лимиту", async () => {
+  const store = new InMemoryBoardDocumentStore();
+  store.snapshot = Y.encodeStateAsUpdate(documentWith("Стало"));
+  app = await setupBoardApp(mockDatabase(), store);
+  await joinBoard(app.origin);
+  const room = await app.get(BoardRoomsService).open(boardId);
+  room.document.clientID = 1;
+  const restoredSize = (snapshot: Uint8Array) => {
+    const copy = new Y.Doc();
+    copy.clientID = room.document.clientID;
+    Y.applyUpdate(copy, Y.encodeStateAsUpdate(room.document));
+    restoreDocument(copy, snapshot, null);
+    return Y.encodeStateAsUpdate(copy).byteLength;
+  };
+  const versionOf = (length: number) =>
+    Y.encodeStateAsUpdate(documentWith("x".repeat(length)));
+  let length = BOARD_DOCUMENT_MAX_BYTES - restoredSize(versionOf(0));
+  length -= restoredSize(versionOf(length)) - BOARD_DOCUMENT_MAX_BYTES;
+  const snapshot = versionOf(length);
+  expect(restoredSize(snapshot)).toBe(BOARD_DOCUMENT_MAX_BYTES);
+  await store.saveVersion(boardId, snapshot, [{ userId: ownerId, edits: 1 }]);
+
+  expect((await restore(store.versions[0]!.id)).status).toBe(204);
+
+  expect(Y.encodeStateAsUpdate(room.document).byteLength).toBe(
+    BOARD_DOCUMENT_MAX_BYTES,
+  );
 });
 
 it("при уходе последнего участника сохраняет версию с правками, которых нет в последней версии", async () => {
