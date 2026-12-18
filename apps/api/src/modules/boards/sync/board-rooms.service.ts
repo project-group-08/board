@@ -230,6 +230,7 @@ export class BoardRoomsService {
         continue;
       }
       let tooLarge = false;
+      let applied = false;
       room.enqueue(async () => {
         tooLarge = this.restoreExceedsLimit(room, version.snapshot);
         if (tooLarge) {
@@ -242,10 +243,14 @@ export class BoardRoomsService {
         }
         const origin: RestoreOrigin = { restoredBy: restoredBy.id };
         restoreDocument(room.document, version.snapshot, origin);
+        applied = true;
       });
       await room.settle();
 
       if (room.closed) {
+        if (applied) {
+          break;
+        }
         continue;
       }
       if (tooLarge) {
