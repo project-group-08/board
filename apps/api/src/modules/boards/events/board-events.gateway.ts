@@ -40,7 +40,11 @@ type EventsSocket = Socket<
 const SUBSCRIBES_PER_SECOND = 5;
 const SUBSCRIBES_BURST = 20;
 
-type PendingSubscribes = { count: number; cancelled: boolean };
+type PendingSubscribes = {
+  count: number;
+  cancelled: boolean;
+  queue: Promise<unknown>;
+};
 
 @WebSocketGateway({
   namespace: BOARD_EVENTS_NAMESPACE,
@@ -104,30 +108,54 @@ export class BoardEventsGateway implements OnGatewayInit, OnGatewayConnection {
     }
 
     const { boardId } = message.data;
-    const channel = boardEventsChannel(boardId);
-    const subscribes = pending.get(boardId) ?? { count: 0, cancelled: false };
+    const subscribes = pending.get(boardId) ?? {
+      count: 0,
+      cancelled: false,
+      queue: Promise.resolve(),
+    };
     pending.set(boardId, subscribes);
     subscribes.count += 1;
+    const result = subscribes.queue.then(() =>
+      this.joinChannel(socket, boardId, subscribes),
+    );
+    subscribes.queue = result;
+    try {
+      reply(await result);
+    } finally {
+      subscribes.count -= 1;
+      if (subscribes.count === 0 && pending.get(boardId) === subscribes) {
+        pending.delete(boardId);
+      }
+    }
+  }
+
+  private async joinChannel(
+    socket: EventsSocket,
+    boardId: string,
+    subscribes: PendingSubscribes,
+  ): Promise<BoardSubscriptionReply> {
+    const channel = boardEventsChannel(boardId);
     try {
       await this.boards.getAccess(socket.data.user, boardId);
       if (subscribes.cancelled) {
-        reply({ ok: false, error: "Подписку отменили" });
-        return;
+        return { ok: false, error: "Подписку отменили" };
       }
+      const joined = socket.rooms.has(channel);
       await socket.join(channel);
       const { role } = await this.boards
         .getAccess(socket.data.user, boardId)
         .catch(async (error: unknown) => {
-          if (!subscribes.cancelled) {
+          if (
+            !subscribes.cancelled &&
+            (!joined || error instanceof HttpException)
+          ) {
             await socket.leave(channel);
           }
           throw error;
         });
-      reply(
-        subscribes.cancelled
-          ? { ok: false, error: "Подписку отменили" }
-          : { ok: true, role },
-      );
+      return subscribes.cancelled
+        ? { ok: false, error: "Подписку отменили" }
+        : { ok: true, role };
     } catch (error) {
       if (!(error instanceof HttpException)) {
         this.logger.error(
@@ -135,18 +163,13 @@ export class BoardEventsGateway implements OnGatewayInit, OnGatewayConnection {
           error instanceof Error ? error.stack : String(error),
         );
       }
-      reply({
+      return {
         ok: false,
         error:
           error instanceof NotFoundException
             ? "Доска не найдена"
             : "Не удалось подписаться",
-      });
-    } finally {
-      subscribes.count -= 1;
-      if (subscribes.count === 0 && pending.get(boardId) === subscribes) {
-        pending.delete(boardId);
-      }
+      };
     }
   }
 }

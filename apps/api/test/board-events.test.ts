@@ -1,5 +1,6 @@
 import { Logger, NotFoundException } from "@nestjs/common";
 import { BOARD_EVENTS_NAMESPACE } from "@tabula/contracts/ws";
+import { Socket } from "socket.io";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { BoardAccessNotifier } from "../src/modules/boards/access/board-access.notifier.js";
@@ -218,6 +219,61 @@ it("не отписывает новую подписку, когда отмен
     socket.timeout(2000).emitWithAck("board:subscribe", { boardId }),
   ).resolves.toEqual({ ok: false, error: "Не удалось подписаться" });
   await expect(resubscribed).resolves.toEqual({ ok: true, role: "owner" });
+  const changed = next<unknown>(socket, "board:meta-changed");
+  expect((await rename("Ретро")).status).toBe(200);
+  await expect(changed).resolves.toEqual({ boardId, title: "Ретро" });
+});
+
+it("не отписывает действующую подписку, когда повторная падает", async () => {
+  vi.spyOn(Logger.prototype, "error").mockReturnValue(undefined);
+  app = await setupBoardApp(mockDatabase());
+  const { socket, result } = await subscribe();
+  expect(result).toEqual({ ok: true, role: "owner" });
+  const boards = app.get(BoardsService);
+  const getAccess = boards.getAccess.bind(boards);
+  vi.spyOn(boards, "getAccess")
+    .mockImplementationOnce(getAccess)
+    .mockRejectedValueOnce(new Error("connection refused"));
+
+  await expect(
+    socket.timeout(2000).emitWithAck("board:subscribe", { boardId }),
+  ).resolves.toEqual({ ok: false, error: "Не удалось подписаться" });
+  const changed = next<unknown>(socket, "board:meta-changed");
+  expect((await rename("Ретро")).status).toBe(200);
+  await expect(changed).resolves.toEqual({ boardId, title: "Ретро" });
+});
+
+it("не отписывает параллельную подписку, когда другая падает", async () => {
+  vi.spyOn(Logger.prototype, "error").mockReturnValue(undefined);
+  app = await setupBoardApp(mockDatabase());
+  const socket = await connectSocket(
+    app.origin,
+    sessionCookie,
+    BOARD_EVENTS_NAMESPACE,
+  );
+  const join = vi.spyOn(Socket.prototype, "join");
+  const boards = app.get(BoardsService);
+  const getAccess = boards.getAccess.bind(boards);
+  let failed = false;
+  vi.spyOn(boards, "getAccess").mockImplementation(async (...args) => {
+    const fail = !failed && join.mock.calls.length > 0;
+    failed ||= fail;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    if (fail) {
+      throw new Error("connection refused");
+    }
+    return getAccess(...args);
+  });
+
+  const replies = await Promise.all([
+    socket.timeout(2000).emitWithAck("board:subscribe", { boardId }),
+    socket.timeout(2000).emitWithAck("board:subscribe", { boardId }),
+  ]);
+
+  expect(replies).toEqual([
+    { ok: false, error: "Не удалось подписаться" },
+    { ok: true, role: "owner" },
+  ]);
   const changed = next<unknown>(socket, "board:meta-changed");
   expect((await rename("Ретро")).status).toBe(200);
   await expect(changed).resolves.toEqual({ boardId, title: "Ретро" });
