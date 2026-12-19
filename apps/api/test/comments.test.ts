@@ -105,11 +105,9 @@ it("не создаёт дубль, когда повтор пришёл одн�
     text: "Гонка",
   };
   // Оба запроса не нашли ветку и пошли её создавать: второй упрётся в первичный ключ.
-  database.commentThread.findUnique
-    .mockResolvedValueOnce(null)
-    .mockResolvedValueOnce(null);
-
+  database.commentThread.findUnique.mockResolvedValueOnce(null);
   const first = await send("", "POST", body);
+  database.commentThread.findUnique.mockResolvedValueOnce(null);
   const second = await send("", "POST", body);
 
   expect(second.status).toBe(201);
@@ -205,6 +203,7 @@ it("сравнивает и записывает ветку под блокир�
   app = await setupBoardApp(database);
   const thread = CommentThreadSchema.parse(await (await createThread()).json());
   database.commentThread.findUnique.mockClear();
+  database.$queryRaw.mockClear();
 
   const response = await send(`/${thread.id}`, "PATCH", {
     resolved: false,
@@ -212,10 +211,59 @@ it("сравнивает и записывает ветку под блокир�
   });
 
   expect(response.status).toBe(200);
-  expect(database.$queryRaw.mock.lastCall).toContain(thread.id);
-  expect(database.$queryRaw.mock.invocationCallOrder.at(-1)).toBeLessThan(
+  expect(database.$queryRaw.mock.calls[0]).toEqual(
+    expect.arrayContaining([thread.id, boardId]),
+  );
+  expect(database.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
     database.commentThread.findUnique.mock.invocationCallOrder[0]!,
   );
+});
+
+it("отвечает 404, если блокировка не нашла ветку этой доски", async () => {
+  const database = mockDatabase();
+  app = await setupBoardApp(database);
+  const thread = CommentThreadSchema.parse(await (await createThread()).json());
+  database.$queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+
+  const resolved = await send(`/${thread.id}`, "PATCH", { resolved: true });
+  const replied = await send(`/${thread.id}/messages`, "POST", {
+    id: randomUUID(),
+    text: "Ответ",
+  });
+
+  expect(resolved.status).toBe(404);
+  expect(replied.status).toBe(404);
+  expect(database.commentThread.update).not.toHaveBeenCalled();
+  expect(database.commentMessage.create).not.toHaveBeenCalled();
+});
+
+it("рассылает снимок ветки, прочитанный под блокировкой после записи", async () => {
+  const database = mockDatabase();
+  app = await setupBoardApp(database);
+  const thread = CommentThreadSchema.parse(await (await createThread()).json());
+  const events = await connectSocket(
+    app.origin,
+    sessionCookie,
+    BOARD_EVENTS_NAMESPACE,
+  );
+  await events.timeout(2000).emitWithAck("board:subscribe", { boardId });
+  const lock = database.$queryRaw.getMockImplementation()!;
+  database.$queryRaw
+    .mockImplementationOnce(lock)
+    .mockImplementationOnce(async (...args) => {
+      await database.commentThread.update({
+        where: { id: thread.id },
+        data: { x: 999 },
+      });
+      return lock(...args);
+    });
+
+  const changed = next<{ thread: unknown }>(events, "comment:changed");
+  const response = await send(`/${thread.id}`, "PATCH", { resolved: true });
+
+  const latest = CommentThreadSchema.parse(await response.json());
+  expect(latest).toMatchObject({ resolved: true, anchor: { x: 999 } });
+  await expect(changed).resolves.toEqual({ boardId, thread: latest });
 });
 
 it("отвечает в ветке и не дублирует ответ при повторе", async () => {

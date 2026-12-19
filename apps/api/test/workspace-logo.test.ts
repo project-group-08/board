@@ -18,6 +18,7 @@ vi.mock("node:fs/promises", async (original) => {
 });
 
 import { AppModule } from "../src/app.module.js";
+import { BoardAccessNotifier } from "../src/modules/boards/access/board-access.notifier.js";
 import { FileStorage } from "../src/modules/files/file-storage.js";
 import { PrismaService } from "../src/prisma/prisma.service.js";
 
@@ -210,9 +211,28 @@ function logoDatabase() {
         Object.assign(row, data);
         return Promise.resolve(row);
       },
-      updateMany: () => Promise.resolve({ count: 0 }),
+      updateMany: ({
+        where,
+        data,
+      }: {
+        where: { id?: string; status?: string; deleted_at?: null };
+        data: Partial<AssetRow>;
+      }) => {
+        const row = where.id ? assets.get(where.id) : undefined;
+        if (
+          !row ||
+          (where.status !== undefined && row.status !== where.status) ||
+          ("deleted_at" in where && row.deleted_at !== where.deleted_at)
+        ) {
+          return Promise.resolve({ count: 0 });
+        }
+        Object.assign(row, data);
+        return Promise.resolve({ count: 1 });
+      },
     },
-    board: { findMany: () => Promise.resolve([]) },
+    board: {
+      findMany: (): Promise<{ id: string }[]> => Promise.resolve([]),
+    },
     $queryRaw: () => Promise.resolve([]),
   };
 
@@ -333,9 +353,12 @@ it("владелец загружает логотип, участники ви�
   expect(new Uint8Array(await file.arrayBuffer())).toEqual(png);
   expect([...database.assets.values()]).toMatchObject([{ status: "ready" }]);
 
-  const revalidate = (as: number) =>
-    app!.request(logoUrl, { as, headers: { "If-None-Match": etag } });
+  const revalidate = (as: number, ifNoneMatch = etag) =>
+    app!.request(logoUrl, { as, headers: { "If-None-Match": ifNoneMatch } });
   expect((await revalidate(viewerId)).status).toBe(304);
+  expect((await revalidate(viewerId, `W/${etag}`)).status).toBe(304);
+  expect((await revalidate(viewerId, `"other", ${etag}`)).status).toBe(304);
+  expect((await revalidate(viewerId, "*")).status).toBe(304);
   expect((await revalidate(strangerId)).status).toBe(404);
   expect((await app.request(logoUrl, { as: strangerId })).status).toBe(404);
 });
@@ -455,6 +478,49 @@ it("убирает файл нового логотипа, если не уда�
   expect(response.status).toBe(500);
   expect(app.storage.files.size).toBe(0);
   expect([...database.assets.values()]).toMatchObject([{ status: "deleted" }]);
+});
+
+it("не делает логотип готовым, если дочистка уже убрала его загрузку", async () => {
+  const database = logoDatabase();
+  app = await setup(database);
+  const put = app.storage.put.bind(app.storage);
+  vi.spyOn(app.storage, "put").mockImplementationOnce(async (key, source) => {
+    await put(key, source);
+    const row = [...database.assets.values()].find(
+      (asset) => asset.path === key,
+    )!;
+    row.status = "deleted";
+    row.deleted_at = new Date();
+  });
+
+  const response = await app.request(`/workspaces/${teamId}/logo`, {
+    method: "PUT",
+    body: logoForm(png, "image/png"),
+  });
+
+  expect(response.status).toBe(409);
+  expect([...database.assets.values()]).toMatchObject([{ status: "deleted" }]);
+  expect(app.storage.files.size).toBe(0);
+});
+
+it("помечает логотип к удалению в одной транзакции с пространством", async () => {
+  const database = logoDatabase();
+  app = await setup(database);
+  await app.request(`/workspaces/${teamId}/logo`, {
+    method: "PUT",
+    body: logoForm(png, "image/png"),
+  });
+  database.board.findMany = () => Promise.resolve([{ id: "b" }]);
+  vi.spyOn(BoardAccessNotifier.prototype, "boardDeleted").mockRejectedValue(
+    new Error("Redis недоступен"),
+  );
+
+  const response = await app.request(`/workspaces/${teamId}`, {
+    method: "DELETE",
+  });
+
+  expect(response.status).toBe(500);
+  expect([...database.assets.values()]).toMatchObject([{ status: "deleting" }]);
 });
 
 it("удаление пространства убирает и его логотип", async () => {

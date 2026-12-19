@@ -181,6 +181,31 @@ describe.skipIf(!redisAvailable)("несколько инстансов API", ()
     expect(first).toBeDefined();
   });
 
+  it("сохраняет в версии редактора, который ушёл с другого инстанса раньше наблюдателя", async () => {
+    const store = new InMemoryBoardDocumentStore();
+    await store.saveVersion(boardId, Y.encodeStateAsUpdate(new Y.Doc()), []);
+    apps = [
+      await setupBoardApp(mockDatabase(ownerId, "viewer"), store, redisUrl),
+      await setupBoardApp(mockDatabase(ownerId, "viewer"), store, redisUrl),
+    ];
+    const [first, second] = apps;
+    const editor = await joinBoard(first!.origin);
+    const viewer = await joinBoard(second!.origin, guestCookie);
+
+    editor.document.getMap("apeiro:elements").set("sticky", "Идея");
+    await vi.waitFor(() =>
+      expect(viewer.document.getMap("apeiro:elements").get("sticky")).toBe(
+        "Идея",
+      ),
+    );
+    editor.socket.disconnect();
+    await vi.waitFor(() => expect(store.compactions).toBe(1));
+    viewer.socket.disconnect();
+
+    await vi.waitFor(() => expect(store.versions).toHaveLength(2));
+    expect(store.versions[1]!.editors).toEqual([{ userId: ownerId, edits: 1 }]);
+  });
+
   it("пускает наблюдателя с правкой, которая есть в базе, но не дошла до инстанса", async () => {
     const store = new InMemoryBoardDocumentStore();
     apps = [

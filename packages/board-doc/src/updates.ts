@@ -22,7 +22,11 @@ export function hasUnknownItems(document: Y.Doc, update: Uint8Array): boolean {
   const { structs, ds } = Y.decodeUpdate(missing);
   if (structs.length > 0) return true;
 
-  const known = Y.createDeleteSetFromStructStore(document.store);
+  const { pendingDs } = document.store;
+  const applied = Y.createDeleteSetFromStructStore(document.store);
+  const known = pendingDs
+    ? Y.mergeDeleteSets([applied, Y.decodeUpdateV2(pendingDs).ds])
+    : applied;
   for (const [client, deletes] of ds.clients) {
     const ranges = known.clients.get(client) ?? [];
     for (const { clock, len } of deletes) {

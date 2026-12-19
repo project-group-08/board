@@ -17,6 +17,8 @@ export type EventsNamespace = Namespace<
 type EventName = keyof BoardEventsServerToClientEvents;
 
 export const boardEventsChannel = (boardId: string) => `board:${boardId}`;
+export const boardEventsPendingRoom = (boardId: string) =>
+  `board:${boardId}:pending`;
 
 @Injectable()
 export class BoardEventsService {
@@ -32,7 +34,10 @@ export class BoardEventsService {
     event: E,
     ...payload: Parameters<BoardEventsServerToClientEvents[E]>
   ) {
-    this.namespace?.to(boardEventsChannel(boardId)).emit(event, ...payload);
+    this.namespace
+      ?.to(boardEventsChannel(boardId))
+      .except(boardEventsPendingRoom(boardId))
+      .emit(event, ...payload);
   }
 
   async notifyAccessChanged(
@@ -59,6 +64,7 @@ export class BoardEventsService {
         socket.emit("access:changed", { boardId, role });
         if (role === null) {
           socket.leave(channel);
+          socket.leave(boardEventsPendingRoom(boardId));
         }
       }
     }
@@ -67,6 +73,8 @@ export class BoardEventsService {
   notifyBoardDeleted(boardId: string) {
     const channel = boardEventsChannel(boardId);
     this.namespace?.to(channel).emit("access:changed", { boardId, role: null });
-    this.namespace?.in(channel).socketsLeave(channel);
+    this.namespace
+      ?.in(channel)
+      .socketsLeave([channel, boardEventsPendingRoom(boardId)]);
   }
 }

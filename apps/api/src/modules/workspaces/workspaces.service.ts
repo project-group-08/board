@@ -107,6 +107,12 @@ export class WorkspacesService {
         where: { board: { workspace: where } },
         data: { board_id: null, status: "deleting", deleted_at: new Date() },
       });
+      if (removable.logo) {
+        await tx.asset.update({
+          where: { id: removable.logo.id },
+          data: { status: "deleting", deleted_at: new Date() },
+        });
+      }
       const deleted = await tx.workspace.deleteMany({ where });
       return deleted.count === 0
         ? null
@@ -122,7 +128,7 @@ export class WorkspacesService {
     await Promise.all(
       removed.boardIds.map((id) => this.notifier.boardDeleted(id)),
     );
-    if (removed.logo) await this.assets.forget(removed.logo);
+    if (removed.logo) await this.assets.discard(removed.logo);
   }
 
   async getWorkspaceMembers(workspaceId: string, userId: number) {
@@ -186,7 +192,15 @@ export class WorkspacesService {
             data: { logo_asset_id: id, updated_at: new Date() },
           });
           if (count === 0) return false;
-          await tx.asset.update({ where: { id }, data: { status: "ready" } });
+          const ready = await tx.asset.updateMany({
+            where: { id, status: "pending", deleted_at: null },
+            data: { status: "ready" },
+          });
+          if (ready.count === 0) {
+            throw new ConflictException(
+              "Логотип только что изменили, попробуйте ещё раз",
+            );
+          }
           if (previous) {
             await tx.asset.update({
               where: { id: previous.id },

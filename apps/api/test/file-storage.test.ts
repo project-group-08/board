@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -23,5 +23,21 @@ it("закрывает входной поток, если папку для ф�
     expect(source.destroyed).toBe(true);
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("с пустым FILE_STORAGE_DIR пишет во временную папку", async () => {
+  const key = `test-${crypto.randomUUID()}`;
+  const storage = new LocalFileStorage(
+    new ConfigService({ FILE_STORAGE_DIR: "" }),
+  );
+  try {
+    await storage.put(key, Readable.from(["данные"]));
+
+    expect(await readFile(join(tmpdir(), "tabula-files", key), "utf8")).toBe(
+      "данные",
+    );
+  } finally {
+    await storage.remove(key);
   }
 });
