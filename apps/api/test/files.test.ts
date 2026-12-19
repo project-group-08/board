@@ -233,6 +233,26 @@ it("не делает файл готовым, если доску перене�
   expect(await readdir(join(app.storageDir, "boards", boardId))).toEqual([]);
 });
 
+it("не привязывает файл к доске с тем же id в другом пространстве", async () => {
+  const database = mockDatabase();
+  app = await setupBoardApp(database);
+  const create = database.asset.create.getMockImplementation()!;
+  database.asset.create.mockImplementationOnce(async (query) => {
+    const record = await create(query);
+    database.boards.set(boardId, {
+      ...database.boards.get(boardId)!,
+      workspace_id: crypto.randomUUID(),
+    });
+    return record;
+  });
+
+  const response = await upload(app.url, png, "image/png");
+
+  expect(response.status).toBe(404);
+  expect([...database.assets.values()]).toMatchObject([{ status: "deleted" }]);
+  expect(await readdir(join(app.storageDir, "boards", boardId))).toEqual([]);
+});
+
 it("удаление пространства убирает файлы его досок из хранилища", async () => {
   const database = mockDatabase();
   app = await setupBoardApp(database);

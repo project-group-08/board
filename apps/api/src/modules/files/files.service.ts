@@ -70,7 +70,7 @@ export class FilesService {
             board_id: board.id,
             status: "pending",
             deleted_at: null,
-            board: { deleted_at: null },
+            board: { deleted_at: null, workspace_id: board.workspace_id },
           },
           data: { status: "ready" },
         })
