@@ -585,6 +585,15 @@ export function mockDatabase(
     if (found) messages.delete(where.id);
     return Promise.resolve({ count: found ? 1 : 0 });
   };
+  const lockThread = (
+    _query: TemplateStringsArray,
+    ...[threadId, boardId]: unknown[]
+  ) => {
+    const thread = threads.get(String(threadId));
+    return Promise.resolve(
+      thread && thread.board_id === boardId ? [{ id: thread.id }] : [],
+    );
+  };
   // Ответы уходят вместе с веткой, как по ON DELETE CASCADE.
   const deleteThreads = ({ where }: { where: { id: string } }) => {
     const found = threads.delete(where.id);
@@ -671,14 +680,13 @@ export function mockDatabase(
       findUnique: vi.fn<typeof findSession>(findSession),
       findFirst: vi.fn<typeof findActiveSession>(findActiveSession),
     },
-    $queryRaw: vi
-      .fn<
+    $queryRaw:
+      vi.fn<
         (
           query: TemplateStringsArray,
           ...values: unknown[]
         ) => Promise<unknown[]>
-      >()
-      .mockResolvedValue([]),
+      >(lockThread),
     commentThread: {
       findMany: vi.fn<typeof findThreads>(findThreads),
       findUnique: vi.fn<typeof findThread>(findThread),
