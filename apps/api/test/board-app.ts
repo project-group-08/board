@@ -15,6 +15,7 @@ import {
   type StoredVersionSnapshot,
   type VersionEditor,
 } from "../src/modules/boards/sync/board-document.store.js";
+import type { BoardRoom } from "../src/modules/boards/sync/board-room.js";
 import { PrismaService } from "../src/prisma/prisma.service.js";
 
 export const appOrigin = "https://tabula.example.test";
@@ -415,6 +416,20 @@ export class InMemoryBoardDocumentStore extends BoardDocumentStore {
     return Promise.resolve(
       this.versions.find((version) => version.id === versionId) ?? null,
     );
+  }
+}
+
+export class BusyBoardDocumentStore extends InMemoryBoardDocumentStore {
+  edits = 0;
+  room: BoardRoom | undefined;
+
+  override async appendUpdate(boardId: string, update: Uint8Array) {
+    await super.appendUpdate(boardId, update);
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    if (this.room && this.edits > 0) {
+      this.edits -= 1;
+      this.room.document.getMap("apeiro:elements").set("counter", this.edits);
+    }
   }
 }
 

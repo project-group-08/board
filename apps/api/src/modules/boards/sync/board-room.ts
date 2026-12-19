@@ -101,14 +101,7 @@ export class BoardRoom {
     this.queue = this.queue
       .then(() => (this.closed ? undefined : task()))
       .catch((error: unknown) => this.onFailure(error));
-  }
-
-  async settle() {
-    let queue: Promise<void>;
-    do {
-      queue = this.queue;
-      await queue;
-    } while (queue !== this.queue);
+    return this.queue;
   }
 
   destroy() {

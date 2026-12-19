@@ -147,6 +147,7 @@ export class BoardRoomsService {
     Y.applyUpdate(room.document, update, origin);
   }
 
+  // TODO(решение): как держать лимит размера документа на нескольких инстансах? Каждый проверяет свою копию, правки с других инстансов не проверяются (ADR-0022).
   private exceedsDocumentLimit(room: BoardRoom, update: Uint8Array) {
     const { pendingStructs, pendingDs } = room.document.store;
     if (
@@ -195,12 +196,16 @@ export class BoardRoomsService {
   ): Promise<BoardState> {
     await this.catchUpFromDatabase(room);
     this.applyClientUpdate(room, update, role, origin);
-    await room.settle();
-    if (room.closed) {
+    let state: Uint8Array | undefined;
+    await room.enqueue(async () => {
+      state = Y.encodeStateAsUpdate(room.document);
+      await this.flushUnsaved(room);
+    });
+    if (room.closed || !state) {
       throw new BoardSyncError("Доска недоступна");
     }
     return {
-      update: Y.encodeStateAsUpdate(room.document),
+      update: state,
       awareness: encodeAwarenessUpdate(room.awareness, [
         ...room.awareness.getStates().keys(),
       ]),
@@ -231,7 +236,7 @@ export class BoardRoomsService {
       }
       let tooLarge = false;
       let applied = false;
-      room.enqueue(async () => {
+      await room.enqueue(async () => {
         tooLarge = this.restoreExceedsLimit(room, version.snapshot);
         if (tooLarge) {
           return;
@@ -244,8 +249,8 @@ export class BoardRoomsService {
         const origin: RestoreOrigin = { restoredBy: restoredBy.id };
         restoreDocument(room.document, version.snapshot, origin);
         applied = true;
+        await this.flushUnsaved(room);
       });
-      await room.settle();
 
       if (room.closed) {
         if (applied) {
@@ -340,7 +345,7 @@ export class BoardRoomsService {
   ) {
     room.unsaved.push({ update, origin });
     if (room.unsaved.length === 1) {
-      room.enqueue(() => this.flushUnsaved(room));
+      void room.enqueue(() => this.flushUnsaved(room));
     }
   }
 
@@ -362,31 +367,26 @@ export class BoardRoomsService {
   }
 
   private async writeUnsaved(room: BoardRoom) {
-    let written: { restored: boolean } | undefined;
-    while (room.unsaved.length > 0) {
-      const batch = room.unsaved.splice(0);
-      const merged =
-        batch.length === 1
-          ? batch[0]!.update
-          : Y.mergeUpdates(batch.map(({ update }) => update));
-      await this.store.appendUpdate(room.boardId, merged);
-      room.journalLength += 1;
-
-      for (const { update, origin } of batch) {
-        const author = authorOf(origin);
-        if (author !== undefined) {
-          room.recordEdit(author);
-        }
-        this.toChannelExceptSender(room, origin).emit("apeiro:update", update);
-      }
-      this.forwardToInstances("board:update", room.boardId, merged);
-      written = {
-        restored:
-          (written?.restored ?? false) ||
-          batch.some(({ origin }) => isRestore(origin)),
-      };
+    const batch = room.unsaved.splice(0);
+    if (batch.length === 0) {
+      return undefined;
     }
-    return written;
+    const merged =
+      batch.length === 1
+        ? batch[0]!.update
+        : Y.mergeUpdates(batch.map(({ update }) => update));
+    await this.store.appendUpdate(room.boardId, merged);
+    room.journalLength += 1;
+
+    for (const { update, origin } of batch) {
+      const author = authorOf(origin);
+      if (author !== undefined) {
+        room.recordEdit(author);
+      }
+      this.toChannelExceptSender(room, origin).emit("apeiro:update", update);
+    }
+    this.forwardToInstances("board:update", room.boardId, merged);
+    return { restored: batch.some(({ origin }) => isRestore(origin)) };
   }
 
   private broadcastAwareness(
@@ -412,8 +412,8 @@ export class BoardRoomsService {
 
   private async saveVersion(room: BoardRoom, notAfter?: Date) {
     await this.catchUpFromDatabase(room);
-    await this.writeUnsaved(room);
     const snapshot = Y.encodeStateAsUpdate(room.document);
+    await this.writeUnsaved(room);
     const editors = room.takeEdits();
     let saved = false;
     try {
@@ -438,6 +438,7 @@ export class BoardRoomsService {
   }
 
   private async differsFromLastVersion(room: BoardRoom) {
+    await this.catchUpFromDatabase(room);
     const [last] = await this.store.listVersions(room.boardId, undefined, 1);
     const version = last
       ? await this.store.loadVersion(room.boardId, last.id)
@@ -468,7 +469,7 @@ export class BoardRoomsService {
     if (!room.empty) {
       return;
     }
-    room.enqueue(async () => {
+    void room.enqueue(async () => {
       if (
         (await this.isEmptyOnAllInstances(room)) &&
         (room.hasEditsSinceVersion || (await this.differsFromLastVersion(room)))

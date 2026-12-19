@@ -99,8 +99,9 @@ it("подписывает и отписывает по id доски в вер�
   await socket
     .timeout(2000)
     .emitWithAck("board:subscribe", { boardId: crypto.randomUUID() });
-  const heard = silence(socket, "board:meta-changed");
-  expect((await rename("Итоги")).status).toBe(200);
+  const renamed = rename("Итоги");
+  const heard = silence(socket, "board:meta-changed", 200, renamed);
+  expect((await renamed).status).toBe(200);
   await expect(heard).resolves.toBe(true);
 });
 
@@ -180,8 +181,9 @@ it("отменяет подписку, если отписка пришла ра
     ok: false,
     error: "Подписку отменили",
   });
-  const heard = silence(socket, "board:meta-changed");
-  expect((await rename("Ретро")).status).toBe(200);
+  const renamed = rename("Ретро");
+  const heard = silence(socket, "board:meta-changed", 200, renamed);
+  expect((await renamed).status).toBe(200);
   await expect(heard).resolves.toBe(true);
 });
 
@@ -198,15 +200,18 @@ it("отменяет подписку, если отписка пришла во
     .mockImplementationOnce(getAccess)
     .mockImplementationOnce(async (...args) => {
       socket.emit("board:unsubscribe", { boardId });
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await socket
+        .timeout(2000)
+        .emitWithAck("board:subscribe", { boardId: crypto.randomUUID() });
       return getAccess(...args);
     });
 
   await expect(
     socket.timeout(2000).emitWithAck("board:subscribe", { boardId }),
   ).resolves.toEqual({ ok: false, error: "Подписку отменили" });
-  const heard = silence(socket, "board:meta-changed");
-  expect((await rename("Ретро")).status).toBe(200);
+  const renamed = rename("Ретро");
+  const heard = silence(socket, "board:meta-changed", 200, renamed);
+  expect((await renamed).status).toBe(200);
   await expect(heard).resolves.toBe(true);
 });
 
@@ -325,7 +330,8 @@ it("не подписывает на доску, доступ к которой 
   const { socket, result } = await subscribe();
 
   expect(result).toEqual({ ok: false, error: "Доска не найдена" });
-  const heard = silence(socket, "board:meta-changed");
-  expect((await rename("Ретро")).status).toBe(200);
+  const renamed = rename("Ретро");
+  const heard = silence(socket, "board:meta-changed", 200, renamed);
+  expect((await renamed).status).toBe(200);
   await expect(heard).resolves.toBe(true);
 });
