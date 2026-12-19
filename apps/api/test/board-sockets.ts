@@ -59,6 +59,9 @@ export async function joinBoard(
 ) {
   const socket = await connectSocket(server, cookie);
   const document = new Y.Doc();
+  socket.on("apeiro:update", (update: Uint8Array) => {
+    Y.applyUpdate(document, new Uint8Array(update), "remote");
+  });
   const reply = await sync(socket, document, roomId);
   if (!reply.ok) {
     throw new Error(reply.error);
@@ -69,9 +72,6 @@ export async function joinBoard(
       socket.emit("apeiro:update", update);
     }
   });
-  socket.on("apeiro:update", (update: Uint8Array) => {
-    Y.applyUpdate(document, new Uint8Array(update), "remote");
-  });
   return { socket, document };
 }
 
@@ -79,13 +79,22 @@ export function next<T>(socket: Socket, event: string) {
   return new Promise<T>((resolve) => socket.once(event, resolve));
 }
 
-export function silence(socket: Socket, event: string, ms = 200) {
-  return new Promise<boolean>((resolve) => {
-    const heard = () => resolve(false);
-    socket.once(event, heard);
-    setTimeout(() => {
-      socket.off(event, heard);
-      resolve(true);
-    }, ms);
-  });
+export async function silence(
+  socket: Socket,
+  event: string,
+  ms = 200,
+  after?: Promise<unknown>,
+) {
+  let heard = false;
+  const listen = () => {
+    heard = true;
+  };
+  socket.on(event, listen);
+  try {
+    await after;
+    await new Promise((resolve) => setTimeout(resolve, ms));
+  } finally {
+    socket.off(event, listen);
+  }
+  return !heard;
 }

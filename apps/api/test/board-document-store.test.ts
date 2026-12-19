@@ -7,6 +7,7 @@ import { PrismaBoardDocumentStore } from "../src/modules/boards/sync/board-docum
 import { PrismaService } from "../src/prisma/prisma.service.js";
 
 it("читает снимок, журнал и последнюю версию в одной транзакции", async () => {
+  const versionCreatedAt = new Date("2026-12-01T10:00:00Z");
   const outside = vi.fn<() => never>(() => {
     throw new Error("чтение вне транзакции");
   });
@@ -20,7 +21,9 @@ it("читает снимок, журнал и последнюю версию �
       findMany: vi.fn<() => Promise<never[]>>().mockResolvedValue([]),
     },
     boardVersion: {
-      findFirst: vi.fn<() => Promise<null>>().mockResolvedValue(null),
+      findFirst: vi
+        .fn<() => Promise<{ created_at: Date }>>()
+        .mockResolvedValue({ created_at: versionCreatedAt }),
     },
   };
   const transaction = vi.fn<
@@ -50,7 +53,7 @@ it("читает снимок, журнал и последнюю версию �
     exists: true,
     state: null,
     journalLength: 0,
-    lastVersionAt: null,
+    lastVersionAt: versionCreatedAt,
   });
   expect(transaction).toHaveBeenCalledWith(expect.any(Function), {
     isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,

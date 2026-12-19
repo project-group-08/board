@@ -60,7 +60,7 @@ export class CommentsService {
     }
 
     try {
-      const thread = await this.prisma.commentThread.create({
+      await this.prisma.commentThread.create({
         data: {
           id: body.id,
           board_id: board.id,
@@ -78,9 +78,7 @@ export class CommentsService {
             },
           },
         },
-        include: threadInclude,
       });
-      return this.publish(thread);
     } catch (error) {
       if (
         !(error instanceof Prisma.PrismaClientKnownRequestError) ||
@@ -94,6 +92,7 @@ export class CommentsService {
       }
       return this.sameBoard(raced, board.id);
     }
+    return this.publish(board.id, body.id);
   }
 
   async update(
@@ -101,15 +100,8 @@ export class CommentsService {
     threadId: string,
     body: UpdateCommentThread,
   ): Promise<CommentThread> {
-    const result = await this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM comment_threads WHERE id = ${threadId}::uuid FOR UPDATE`;
-      const thread = await tx.commentThread.findUnique({
-        where: { id: threadId },
-        include: threadInclude,
-      });
-      if (!thread || thread.board_id !== board.id) {
-        throw new NotFoundException("Ветка не найдена");
-      }
+    const unchanged = await this.prisma.$transaction(async (tx) => {
+      const thread = await this.lockThread(tx, board.id, threadId, "UPDATE");
 
       if (!canEditBoard(role) && thread.created_by !== user.id) {
         throw new ForbiddenException("Можно менять только свою ветку");
@@ -127,10 +119,10 @@ export class CommentsService {
           anchor.y !== thread.y);
 
       if (!resolvedChanged && !anchorChanged) {
-        return { thread, changed: false };
+        return thread;
       }
 
-      const updated = await tx.commentThread.update({
+      await tx.commentThread.update({
         where: { id: thread.id },
         data: {
           ...(resolvedChanged &&
@@ -151,14 +143,11 @@ export class CommentsService {
             y: anchor.y,
           }),
         },
-        include: threadInclude,
       });
-      return { thread: updated, changed: true };
+      return null;
     });
 
-    return result.changed
-      ? this.publish(result.thread)
-      : toThread(result.thread);
+    return unchanged ? toThread(unchanged) : this.publish(board.id, threadId);
   }
 
   async deleteThread({ board, user }: BoardAccess, threadId: string) {
@@ -189,51 +178,57 @@ export class CommentsService {
     body: CreateCommentMessage,
   ): Promise<CommentThread> {
     await this.requireCommentPermission(role);
-    const thread = await this.requireThread(board.id, threadId);
-    if (hasMessage(thread, body.id)) {
-      return toThread(thread);
-    }
+    const repeated = await this.prisma
+      .$transaction(async (tx) => {
+        const thread = await this.lockThread(tx, board.id, threadId, "UPDATE");
+        if (hasMessage(thread, body.id)) {
+          return thread;
+        }
 
-    if (body.replyToId !== undefined && !hasMessage(thread, body.replyToId)) {
-      throw new BadRequestException(
-        "Ответить можно только на сообщение этой ветки",
-      );
-    }
+        if (
+          body.replyToId !== undefined &&
+          !hasMessage(thread, body.replyToId)
+        ) {
+          throw new BadRequestException(
+            "Ответить можно только на сообщение этой ветки",
+          );
+        }
 
-    try {
-      await this.prisma.commentMessage.create({
-        data: {
-          id: body.id,
-          thread_id: thread.id,
-          author_id: user.id,
-          text: body.text,
-          reply_to_id: body.replyToId ?? null,
-        },
+        await tx.commentMessage.create({
+          data: {
+            id: body.id,
+            thread_id: thread.id,
+            author_id: user.id,
+            text: body.text,
+            reply_to_id: body.replyToId ?? null,
+          },
+        });
+        return null;
+      })
+      .catch(async (error: unknown) => {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === "P2003"
+        ) {
+          await this.requireThread(board.id, threadId);
+          throw new BadRequestException(
+            "Ответить можно только на сообщение этой ветки",
+          );
+        }
+        if (
+          !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+          error.code !== "P2002"
+        ) {
+          throw error;
+        }
+
+        const current = await this.requireThread(board.id, threadId);
+        if (hasMessage(current, body.id)) {
+          return current;
+        }
+        throw new ConflictException("Сообщение с таким id уже есть");
       });
-    } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === "P2003"
-      ) {
-        await this.requireThread(board.id, threadId);
-        throw new BadRequestException(
-          "Ответить можно только на сообщение этой ветки",
-        );
-      }
-      if (
-        !(error instanceof Prisma.PrismaClientKnownRequestError) ||
-        error.code !== "P2002"
-      ) {
-        throw error;
-      }
-
-      const current = await this.requireThread(board.id, threadId);
-      if (hasMessage(current, body.id)) {
-        return toThread(current);
-      }
-      throw new ConflictException("Сообщение с таким id уже есть");
-    }
-    return this.publish(await this.requireThread(board.id, threadId));
+    return repeated ? toThread(repeated) : this.publish(board.id, threadId);
   }
 
   async editMessage(
@@ -242,28 +237,31 @@ export class CommentsService {
     messageId: string,
     body: UpdateCommentMessage,
   ): Promise<CommentThread> {
-    const thread = await this.requireThread(board.id, threadId);
-    const message = ownMessage(thread, messageId, user.id);
+    const unchanged = await this.prisma.$transaction(async (tx) => {
+      const thread = await this.lockThread(tx, board.id, threadId, "UPDATE");
+      const message = ownMessage(thread, messageId, user.id);
 
-    if (message.text === body.text) {
-      return toThread(thread);
-    }
+      if (message.text === body.text) {
+        return thread;
+      }
 
-    await this.prisma.commentMessage
-      .update({
-        where: { id: message.id },
-        data: {
-          text: body.text,
-          edited_at: new Date(),
-        },
-      })
-      .catch((error: unknown) => {
-        throw error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === "P2025"
-          ? new NotFoundException("Сообщение не найдено")
-          : error;
-      });
-    return this.publish(await this.requireThread(board.id, threadId));
+      await tx.commentMessage
+        .update({
+          where: { id: message.id },
+          data: {
+            text: body.text,
+            edited_at: new Date(),
+          },
+        })
+        .catch((error: unknown) => {
+          throw error instanceof Prisma.PrismaClientKnownRequestError &&
+            error.code === "P2025"
+            ? new NotFoundException("Сообщение не найдено")
+            : error;
+        });
+      return null;
+    });
+    return unchanged ? toThread(unchanged) : this.publish(board.id, threadId);
   }
 
   async deleteMessage(
@@ -271,23 +269,25 @@ export class CommentsService {
     threadId: string,
     messageId: string,
   ): Promise<CommentThread> {
-    const thread = await this.requireThread(board.id, threadId);
-    if (!hasMessage(thread, messageId)) {
-      return toThread(thread);
-    }
+    const unchanged = await this.prisma.$transaction(async (tx) => {
+      const thread = await this.lockThread(tx, board.id, threadId, "UPDATE");
+      if (!hasMessage(thread, messageId)) {
+        return thread;
+      }
 
-    const message = ownMessage(thread, messageId, user.id);
-    if (thread.messages[0]?.id === message.id) {
-      throw new BadRequestException(
-        "Первое сообщение удаляется вместе с веткой",
-      );
-    }
+      const message = ownMessage(thread, messageId, user.id);
+      if (thread.messages[0]?.id === message.id) {
+        throw new BadRequestException(
+          "Первое сообщение удаляется вместе с веткой",
+        );
+      }
 
-    await this.prisma.commentMessage.deleteMany({
-      where: { id: message.id, thread_id: thread.id },
+      await tx.commentMessage.deleteMany({
+        where: { id: message.id, thread_id: thread.id },
+      });
+      return null;
     });
-
-    return this.publish(await this.requireThread(board.id, threadId));
+    return unchanged ? toThread(unchanged) : this.publish(board.id, threadId);
   }
 
   private async requireCommentPermission(role: BoardRole) {
@@ -303,6 +303,29 @@ export class CommentsService {
     if (!granted) {
       throw new ForbiddenException("Нет прав на комментарии");
     }
+  }
+
+  private async lockThread(
+    tx: Prisma.TransactionClient,
+    boardId: string,
+    threadId: string,
+    mode: "UPDATE" | "SHARE",
+  ) {
+    const locked = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM comment_threads
+      WHERE id = ${threadId}::uuid AND board_id = ${boardId}::uuid
+      FOR ${Prisma.raw(mode)}`;
+    const thread =
+      locked.length > 0
+        ? await tx.commentThread.findUnique({
+            where: { id: threadId },
+            include: threadInclude,
+          })
+        : null;
+    if (!thread) {
+      throw new NotFoundException("Ветка не найдена");
+    }
+    return thread;
   }
 
   private findThread(threadId: string): Promise<ThreadRecord | null> {
@@ -327,13 +350,14 @@ export class CommentsService {
     return toThread(thread);
   }
 
-  private publish(record: ThreadRecord) {
-    const thread = toThread(record);
-    this.events.emit(record.board_id, "comment:changed", {
-      boardId: record.board_id,
-      thread,
+  private publish(boardId: string, threadId: string): Promise<CommentThread> {
+    return this.prisma.$transaction(async (tx) => {
+      const thread = toThread(
+        await this.lockThread(tx, boardId, threadId, "SHARE"),
+      );
+      this.events.emit(boardId, "comment:changed", { boardId, thread });
+      return thread;
     });
-    return thread;
   }
 }
 

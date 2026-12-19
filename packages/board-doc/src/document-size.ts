@@ -6,7 +6,7 @@ export function exceedsDocumentSize(
   max: number,
 ): boolean {
   const before = Y.encodeStateAsUpdate(document);
-  const copy = new Y.Doc();
+  const copy = new Y.Doc({ gc: document.gc, gcFilter: document.gcFilter });
   try {
     Y.applyUpdate(copy, before);
     Y.applyUpdate(copy, update);

@@ -45,22 +45,29 @@ export class AssetsService
   }
 
   async sweep() {
-    const assets = await this.prisma.asset.findMany({
+    await this.prisma.asset.updateMany({
       where: {
-        OR: [
-          { status: "deleting" },
-          {
-            status: { in: ["pending", "failed"] },
-            created_at: { lt: new Date(Date.now() - STALE_UPLOAD_MS) },
-          },
-        ],
+        status: { in: ["pending", "failed"] },
+        created_at: { lt: new Date(Date.now() - STALE_UPLOAD_MS) },
       },
-      select: { id: true, path: true },
-      orderBy: { created_at: "asc" },
-      take: SWEEP_BATCH,
+      data: { status: "deleting", deleted_at: new Date() },
     });
-    for (const asset of assets) {
-      await this.discard(asset);
+
+    let after: string | undefined;
+    for (;;) {
+      const assets = await this.prisma.asset.findMany({
+        where: { status: "deleting", ...(after ? { id: { gt: after } } : {}) },
+        select: { id: true, path: true },
+        orderBy: { id: "asc" },
+        take: SWEEP_BATCH,
+      });
+      for (const asset of assets) {
+        await this.discard(asset);
+      }
+      if (assets.length < SWEEP_BATCH) {
+        return;
+      }
+      after = assets.at(-1)!.id;
     }
   }
 
@@ -80,14 +87,6 @@ export class AssetsService
       });
       throw error;
     }
-  }
-
-  async forget(asset: StoredAsset) {
-    await this.prisma.asset.update({
-      where: { id: asset.id },
-      data: { status: "deleting", deleted_at: new Date() },
-    });
-    await this.discard(asset);
   }
 
   async discard(asset: StoredAsset) {

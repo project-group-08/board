@@ -85,7 +85,12 @@ export class FilesController {
     @Headers("if-none-match") ifNoneMatch: string | undefined,
     @Res({ passthrough: true }) response: ServerResponse,
   ) {
-    const result = await this.files.read(access, fileId, rangeHeader);
+    const result = await this.files.read(
+      access,
+      fileId,
+      rangeHeader,
+      ifNoneMatch,
+    );
 
     response.setHeader("Accept-Ranges", "bytes");
     if (result.range === "unsatisfiable") {
@@ -95,7 +100,6 @@ export class FilesController {
         HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE,
       );
     }
-    const { file, range, stream } = result;
 
     response.setHeader("X-Content-Type-Options", "nosniff");
     response.setHeader(
@@ -103,12 +107,12 @@ export class FilesController {
       "default-src 'none'; sandbox",
     );
     response.setHeader("Cache-Control", "private, no-cache");
-    response.setHeader("ETag", `"${file.id}"`);
-    if (ifNoneMatch === `"${file.id}"`) {
-      stream.destroy();
+    response.setHeader("ETag", `"${result.file.id}"`);
+    if (!result.stream) {
       response.statusCode = HttpStatus.NOT_MODIFIED;
       return;
     }
+    const { file, range, stream } = result;
 
     if (range) {
       response.statusCode = HttpStatus.PARTIAL_CONTENT;

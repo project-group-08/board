@@ -24,10 +24,8 @@ export class LocalFileStorage extends FileStorage {
 
   constructor(@Inject(ConfigService) config: ConfigService) {
     super();
-    this.root = config.get<string>(
-      "FILE_STORAGE_DIR",
-      join(tmpdir(), "tabula-files"),
-    );
+    this.root =
+      config.get<string>("FILE_STORAGE_DIR") || join(tmpdir(), "tabula-files");
   }
 
   async put(key: string, source: Readable) {
