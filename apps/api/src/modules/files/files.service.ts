@@ -21,6 +21,7 @@ import { PrismaService } from "../../prisma/prisma.service.js";
 import type { BoardAccess } from "../boards/boards.service.js";
 import { AssetsService } from "./assets.service.js";
 import { parseByteRange } from "./byte-range.js";
+import { matchesEntityTag } from "./entity-tag.js";
 import { matchesSignature } from "./file-signature.js";
 import { FileStorage } from "./file-storage.js";
 
@@ -69,6 +70,7 @@ export class FilesService {
             board_id: board.id,
             status: "pending",
             deleted_at: null,
+            board: { deleted_at: null },
           },
           data: { status: "ready" },
         })
@@ -85,7 +87,12 @@ export class FilesService {
     }
   }
 
-  async read({ board }: BoardAccess, fileId: string, rangeHeader?: string) {
+  async read(
+    { board }: BoardAccess,
+    fileId: string,
+    rangeHeader?: string,
+    ifNoneMatch?: string,
+  ) {
     const record = await this.prisma.asset.findFirst({
       where: {
         id: fileId,
@@ -99,6 +106,9 @@ export class FilesService {
     }
 
     const file = toBoardFile(board.id, record);
+    if (matchesEntityTag(ifNoneMatch, file.id)) {
+      return { file, range: null, stream: null };
+    }
     const range = parseByteRange(rangeHeader, file.size);
     if (range === "unsatisfiable") {
       return { file, range, stream: null };

@@ -55,6 +55,7 @@ import { CurrentUser } from "../auth/current-user.decorator.js";
 import type { SessionUser } from "../auth/session-request.js";
 import { SessionGuard } from "../auth/session.guard.js";
 import { BoardsService } from "../boards/boards.service.js";
+import { matchesEntityTag } from "../files/entity-tag.js";
 import type { UploadedFile as UploadedFileData } from "../files/files.service.js";
 import { WorkspacesService } from "./workspaces.service.js";
 
@@ -155,7 +156,7 @@ export class WorkspacesController {
     );
     response.setHeader("Cache-Control", "private, no-cache");
     response.setHeader("ETag", `"${logoId}"`);
-    if (ifNoneMatch === `"${logoId}"`) {
+    if (matchesEntityTag(ifNoneMatch, logoId)) {
       logo.stream.destroy();
       response.statusCode = HttpStatus.NOT_MODIFIED;
       return;
