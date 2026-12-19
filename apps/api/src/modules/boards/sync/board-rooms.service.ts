@@ -91,6 +91,12 @@ export class BoardRoomsService {
         applyAwarenessUpdate(room.awareness, update, REMOTE);
       }
     });
+    server.on("board:edits", (boardId, editors) => {
+      const room = this.rooms.get(boardId);
+      if (room && !room.closed) {
+        room.returnEdits(editors);
+      }
+    });
   }
 
   open(boardId: string): Promise<BoardRoom> {
@@ -325,7 +331,10 @@ export class BoardRoomsService {
     room.document.on("update", (update: Uint8Array, origin: unknown) => {
       room.documentBytes += update.byteLength;
       if (origin === CAUGHT_UP) {
-        this.server?.local.to(room.channel).emit("apeiro:update", update);
+        this.server?.local
+          .to(room.channel)
+          .except(room.pendingRoom)
+          .emit("apeiro:update", update);
       } else if (origin !== REMOTE) {
         this.persistLocalUpdate(room, update, origin);
       }
@@ -470,8 +479,9 @@ export class BoardRoomsService {
       return;
     }
     void room.enqueue(async () => {
+      const lastOnBoard = await this.isEmptyOnAllInstances(room);
       if (
-        (await this.isEmptyOnAllInstances(room)) &&
+        lastOnBoard &&
         (room.hasEditsSinceVersion || (await this.differsFromLastVersion(room)))
       ) {
         await this.saveVersion(room);
@@ -479,6 +489,13 @@ export class BoardRoomsService {
       await this.store.compactJournal(room.boardId);
       room.journalLength = 0;
       if (room.empty && room.unsaved.length === 0) {
+        if (!lastOnBoard && room.hasEditsSinceVersion) {
+          this.server?.serverSideEmit(
+            "board:edits",
+            room.boardId,
+            room.takeEdits(),
+          );
+        }
         this.close(room);
       }
     });
@@ -503,7 +520,9 @@ export class BoardRoomsService {
     const sender = isSocket(origin)
       ? this.server.sockets.sockets.get(origin.id)
       : undefined;
-    return sender ? sender.to(room.channel) : this.server.to(room.channel);
+    return (
+      sender ? sender.to(room.channel) : this.server.to(room.channel)
+    ).except(room.pendingRoom);
   }
 
   private forwardToInstances(

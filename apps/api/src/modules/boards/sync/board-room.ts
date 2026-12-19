@@ -14,6 +14,7 @@ export type UnsavedUpdate = {
 
 export class BoardRoom {
   readonly channel: string;
+  readonly pendingRoom: string;
   readonly document = new Y.Doc();
   readonly awareness: Awareness;
 
@@ -35,6 +36,7 @@ export class BoardRoom {
     private readonly onFailure: (error: unknown) => void,
   ) {
     this.channel = boardChannel(boardId);
+    this.pendingRoom = `${this.channel}:pending`;
     if (stored.state) {
       Y.applyUpdate(this.document, stored.state);
     }

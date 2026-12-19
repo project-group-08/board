@@ -341,9 +341,12 @@ it("помнит правки, если плановую версию уже с�
     id: crypto.randomUUID(),
     createdAt: new Date(),
   });
+  const saveVersion = vi.spyOn(store, "saveVersion");
 
   document.getMap("apeiro:elements").set("sticky", "Идея");
-  await vi.waitFor(() => expect(store.journal).toHaveLength(1));
+  await vi.waitFor(() => expect(saveVersion).toHaveBeenCalledTimes(1));
+  await expect(saveVersion.mock.results[0]!.value).resolves.toBe(false);
+  expect(store.versions).toHaveLength(2);
   socket.disconnect();
 
   await vi.waitFor(() => expect(store.versions).toHaveLength(3));

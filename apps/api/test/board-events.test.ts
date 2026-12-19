@@ -5,6 +5,8 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { BoardAccessNotifier } from "../src/modules/boards/access/board-access.notifier.js";
 import { BoardsService } from "../src/modules/boards/boards.service.js";
+import { BoardEventsService } from "../src/modules/boards/events/board-events.service.js";
+import { BoardRoomsService } from "../src/modules/boards/sync/board-rooms.service.js";
 import {
   appOrigin,
   boardId,
@@ -118,6 +120,28 @@ it("при отзыве доступа шлёт access:changed и отключа
   await expect(closed).resolves.toBe("Доступ к доске закрыт");
 });
 
+it("отключает от документа только после рассылки access:changed", async () => {
+  app = await setupBoardApp(mockDatabase(ownerId, "editor"));
+  let notified = () => {};
+  vi.spyOn(app.get(BoardEventsService), "notifyAccessChanged").mockReturnValue(
+    new Promise<void>((resolve) => {
+      notified = resolve;
+    }),
+  );
+  const disconnect = vi
+    .spyOn(app.get(BoardRoomsService), "disconnectUser")
+    .mockResolvedValue(undefined);
+
+  const revoked = app
+    .get(BoardAccessNotifier)
+    .accessChanged(boardId, guestId, null);
+  expect(disconnect).not.toHaveBeenCalled();
+  notified();
+  await revoked;
+
+  expect(disconnect).toHaveBeenCalledWith(boardId, guestId);
+});
+
 it("отключает канал событий, когда сессию отозвали", async () => {
   vi.stubEnv("SOCKET_SESSION_CHECK_MS", "50");
   const database = mockDatabase();
@@ -159,23 +183,31 @@ function rename(title: string) {
 }
 
 it("отменяет подписку, если отписка пришла раньше ответа", async () => {
-  const database = mockDatabase();
-  app = await setupBoardApp(database);
+  app = await setupBoardApp(mockDatabase());
   const socket = await connectSocket(
     app.origin,
     sessionCookie,
     BOARD_EVENTS_NAMESPACE,
   );
-  const findBoard = database.board.findFirst.getMockImplementation()!;
-  database.board.findFirst.mockImplementation(async (query) => {
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    return findBoard(query);
+  const boards = app.get(BoardsService);
+  const getAccess = boards.getAccess.bind(boards);
+  let unsubscribed = () => {};
+  const gate = new Promise<void>((resolve) => {
+    unsubscribed = resolve;
+  });
+  vi.spyOn(boards, "getAccess").mockImplementationOnce(async (...args) => {
+    await gate;
+    return getAccess(...args);
   });
 
   const reply = socket
     .timeout(2000)
     .emitWithAck("board:subscribe", { boardId });
   socket.emit("board:unsubscribe", { boardId });
+  await socket
+    .timeout(2000)
+    .emitWithAck("board:subscribe", { boardId: crypto.randomUUID() });
+  unsubscribed();
 
   await expect(reply).resolves.toEqual({
     ok: false,
@@ -213,6 +245,31 @@ it("отменяет подписку, если отписка пришла во
   const heard = silence(socket, "board:meta-changed", 200, renamed);
   expect((await renamed).status).toBe(200);
   await expect(heard).resolves.toBe(true);
+});
+
+it("не шлёт события доски, пока повторно проверяет доступ", async () => {
+  app = await setupBoardApp(mockDatabase());
+  const socket = await connectSocket(
+    app.origin,
+    sessionCookie,
+    BOARD_EVENTS_NAMESPACE,
+  );
+  const events = app.get(BoardEventsService);
+  const boards = app.get(BoardsService);
+  const getAccess = boards.getAccess.bind(boards);
+  vi.spyOn(boards, "getAccess")
+    .mockImplementationOnce(getAccess)
+    .mockImplementationOnce(() => {
+      events.emit(boardId, "board:version-created", { boardId });
+      return Promise.reject(new NotFoundException("Доска не найдена"));
+    });
+  const heard = vi.fn<() => void>();
+  socket.on("board:version-created", heard);
+
+  await expect(
+    socket.timeout(2000).emitWithAck("board:subscribe", { boardId }),
+  ).resolves.toEqual({ ok: false, error: "Доска не найдена" });
+  expect(heard).not.toHaveBeenCalled();
 });
 
 it("не отписывает новую подписку, когда отменённая падает", async () => {

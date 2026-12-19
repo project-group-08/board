@@ -28,6 +28,7 @@ import {
   BoardEventsService,
   type EventsNamespace,
   boardEventsChannel,
+  boardEventsPendingRoom,
 } from "./board-events.service.js";
 
 type EventsSocket = Socket<
@@ -87,6 +88,7 @@ export class BoardEventsGateway implements OnGatewayInit, OnGatewayConnection {
           pending.delete(boardId);
         }
         void socket.leave(boardEventsChannel(boardId));
+        void socket.leave(boardEventsPendingRoom(boardId));
       }
     });
   }
@@ -135,13 +137,14 @@ export class BoardEventsGateway implements OnGatewayInit, OnGatewayConnection {
     subscribes: PendingSubscribes,
   ): Promise<BoardSubscriptionReply> {
     const channel = boardEventsChannel(boardId);
+    const pendingRoom = boardEventsPendingRoom(boardId);
     try {
       await this.boards.getAccess(socket.data.user, boardId);
       if (subscribes.cancelled) {
         return { ok: false, error: "Подписку отменили" };
       }
       const joined = socket.rooms.has(channel);
-      await socket.join(channel);
+      await socket.join(joined ? channel : [channel, pendingRoom]);
       const { role } = await this.boards
         .getAccess(socket.data.user, boardId)
         .catch(async (error: unknown) => {
@@ -150,12 +153,15 @@ export class BoardEventsGateway implements OnGatewayInit, OnGatewayConnection {
             (!joined || error instanceof HttpException)
           ) {
             await socket.leave(channel);
+            await socket.leave(pendingRoom);
           }
           throw error;
         });
-      return subscribes.cancelled
-        ? { ok: false, error: "Подписку отменили" }
-        : { ok: true, role };
+      if (subscribes.cancelled) {
+        return { ok: false, error: "Подписку отменили" };
+      }
+      await socket.leave(pendingRoom);
+      return { ok: true, role };
     } catch (error) {
       if (!(error instanceof HttpException)) {
         this.logger.error(
