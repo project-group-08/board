@@ -5,8 +5,10 @@ import { BOARD_EVENTS_NAMESPACE } from "@tabula/contracts/ws";
 import { afterEach, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 
+import { BoardCluster } from "../src/modules/boards/sync/board-cluster.js";
 import { BoardRoomsService } from "../src/modules/boards/sync/board-rooms.service.js";
 import {
+  BusyBoardDocumentStore,
   InMemoryBoardDocumentStore,
   appOrigin,
   boardId,
@@ -253,26 +255,7 @@ it("восстанавливает версию, даже если доску в
 });
 
 it("не применяет восстановление повторно, если комната закрылась после его записи", async () => {
-  let restoreWritten!: () => void;
-  const restoreHeld = new Promise<void>((resolve) => {
-    restoreWritten = resolve;
-  });
-  let releaseRestore!: () => void;
-  const restoreReleased = new Promise<void>((resolve) => {
-    releaseRestore = resolve;
-  });
   class FailingCompactionStore extends InMemoryBoardDocumentStore {
-    holdAppend = false;
-
-    override async appendUpdate(boardId: string, update: Uint8Array) {
-      await super.appendUpdate(boardId, update);
-      if (this.holdAppend) {
-        this.holdAppend = false;
-        restoreWritten();
-        await restoreReleased;
-      }
-    }
-
     override compactJournal() {
       return Promise.reject(new Error("Склейка не удалась"));
     }
@@ -286,23 +269,39 @@ it("не применяет восстановление повторно, ес�
   const old = store.versions[0]!;
   app = await setupBoardApp(mockDatabase(), store);
   const { document } = await joinBoard(app.origin);
+  document.getMap("apeiro:elements").set("sticky", "Стало");
+  await vi.waitFor(() => expect(store.journal).toHaveLength(1));
   const room = await app.get(BoardRoomsService).open(boardId);
   room.journalLength = 1_000;
 
-  store.holdAppend = true;
-  const response = restore(old.id);
-  await restoreHeld;
-  document.getMap("apeiro:elements").set("note", "Новая");
-  await vi.waitFor(() =>
-    expect(room.document.getMap("apeiro:elements").get("note")).toBe("Новая"),
-  );
-  releaseRestore();
+  expect((await restore(old.id)).status).toBe(503);
 
-  expect((await response).status).toBe(503);
+  expect(store.journal).toHaveLength(2);
+  expect(store.versions).toHaveLength(2);
   const { document: reopened } = await joinBoard(app.origin);
-  const elements = reopened.getMap("apeiro:elements");
-  expect(elements.get("sticky")).toBe("Было");
-  expect(elements.get("note")).toBe("Новая");
+  expect(reopened.getMap("apeiro:elements").get("sticky")).toBe("Было");
+});
+
+it("восстанавливает версию, пока участники правят без пауз", async () => {
+  const store = new BusyBoardDocumentStore();
+  await store.saveVersion(
+    boardId,
+    Y.encodeStateAsUpdate(documentWith("Было")),
+    [{ userId: ownerId, edits: 1 }],
+  );
+  const old = store.versions[0]!;
+  app = await setupBoardApp(mockDatabase(), store);
+  await joinBoard(app.origin);
+  const room = await app.get(BoardRoomsService).open(boardId);
+  store.room = room;
+  store.edits = 1_000;
+  room.document.getMap("apeiro:elements").set("sticky", "Стало");
+
+  expect((await restore(old.id)).status).toBe(204);
+
+  expect(store.edits).toBeGreaterThan(0);
+  expect(room.document.getMap("apeiro:elements").get("sticky")).toBe("Было");
+  store.edits = 0;
 });
 
 it("не даёт наблюдателю восстановить версию", async () => {
@@ -449,6 +448,9 @@ it("восстанавливает версию, после которой до�
 
     expect((await restore(store.versions.at(-1)!.id)).status).toBe(204);
 
+    expect(room.document.getMap("apeiro:elements").get("sticky")).toBe(
+      fill.repeat(length),
+    );
     expect(Y.encodeStateAsUpdate(room.document).byteLength).toBe(
       BOARD_DOCUMENT_MAX_BYTES,
     );
@@ -471,6 +473,31 @@ it("при уходе последнего участника сохраняет
   app = await setupBoardApp(mockDatabase(ownerId, "viewer"), store);
 
   const { socket } = await joinBoard(app.origin, guestCookie);
+  socket.disconnect();
+
+  await vi.waitFor(() => expect(store.versions).toHaveLength(2));
+  const last = new Y.Doc();
+  Y.applyUpdate(last, store.versions[1]!.snapshot);
+  expect(last.getMap("apeiro:elements").get("sticky")).toBe("Стало");
+});
+
+it("при уходе последнего участника дочитывает правки, которые записал другой инстанс", async () => {
+  const store = new InMemoryBoardDocumentStore();
+  await store.saveVersion(
+    boardId,
+    Y.encodeStateAsUpdate(documentWith("Было")),
+    [],
+  );
+  store.snapshot = store.versions[0]!.snapshot;
+  vi.spyOn(BoardCluster.prototype, "enabled", "get").mockReturnValue(true);
+  app = await setupBoardApp(mockDatabase(ownerId, "viewer"), store);
+  const { socket } = await joinBoard(app.origin, guestCookie);
+
+  const edited = new Y.Doc();
+  Y.applyUpdate(edited, store.snapshot);
+  const before = Y.encodeStateVector(edited);
+  edited.getMap("apeiro:elements").set("sticky", "Стало");
+  store.journal.push(Y.encodeStateAsUpdate(edited, before));
   socket.disconnect();
 
   await vi.waitFor(() => expect(store.versions).toHaveLength(2));

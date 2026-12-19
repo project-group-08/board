@@ -79,13 +79,22 @@ export function next<T>(socket: Socket, event: string) {
   return new Promise<T>((resolve) => socket.once(event, resolve));
 }
 
-export function silence(socket: Socket, event: string, ms = 200) {
-  return new Promise<boolean>((resolve) => {
-    const heard = () => resolve(false);
-    socket.once(event, heard);
-    setTimeout(() => {
-      socket.off(event, heard);
-      resolve(true);
-    }, ms);
-  });
+export async function silence(
+  socket: Socket,
+  event: string,
+  ms = 200,
+  after?: Promise<unknown>,
+) {
+  let heard = false;
+  const listen = () => {
+    heard = true;
+  };
+  socket.on(event, listen);
+  try {
+    await after;
+    await new Promise((resolve) => setTimeout(resolve, ms));
+  } finally {
+    socket.off(event, listen);
+  }
+  return !heard;
 }
