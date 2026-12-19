@@ -79,4 +79,27 @@ describe("hasUnknownItems", () => {
     client.getMap(BOARD_ELEMENTS_MAP).delete("a");
     expect(hasUnknownItems(document, Y.encodeStateAsUpdate(client))).toBe(true);
   });
+
+  it("не считает новым удаление, которое документ ждёт или уже применил", () => {
+    const { updates } = updatesOf((elements) => {
+      elements.set("a", 1);
+      elements.delete("a");
+    });
+    const [inserted, deleted] = updates;
+    const document = new Y.Doc();
+    Y.applyUpdate(document, deleted!);
+    const viewer = new Y.Doc();
+    Y.applyUpdate(viewer, Y.encodeStateAsUpdate(document));
+
+    expect(hasUnknownItems(document, deleted!)).toBe(false);
+    expect(hasUnknownItems(document, Y.encodeStateAsUpdate(viewer))).toBe(
+      false,
+    );
+
+    Y.applyUpdate(document, inserted!);
+    expect(hasUnknownItems(document, deleted!)).toBe(false);
+    expect(hasUnknownItems(document, Y.encodeStateAsUpdate(viewer))).toBe(
+      false,
+    );
+  });
 });

@@ -13,6 +13,7 @@ import {
   guestCookie,
   guestId,
   mockDatabase,
+  ownerId,
   sessionCookie,
   setupBoardApp,
   workspaceId,
@@ -125,6 +126,33 @@ it("отвечает 416 на часть за концом файла и не к
   );
 });
 
+it("отвечает 304 на совпавший ETag раньше, чем смотрит Range", async () => {
+  app = await setupBoardApp(mockDatabase());
+  const file = BoardFileSchema.parse(
+    await (await upload(app.url, mp3, "audio/mpeg")).json(),
+  );
+  const status = async (ifNoneMatch: string, range?: string) => {
+    const response = await fetch(
+      `${app!.url.replace(/\/api$/, "")}${file.url}`,
+      {
+        headers: {
+          Cookie: sessionCookie,
+          "If-None-Match": ifNoneMatch,
+          ...(range ? { Range: range } : {}),
+        },
+      },
+    );
+    await response.arrayBuffer();
+    return response.status;
+  };
+
+  expect(await status(`"${file.id}"`, `bytes=${mp3.length}-`)).toBe(304);
+  expect(await status(`W/"${file.id}"`)).toBe(304);
+  expect(await status(`"other", "${file.id}"`)).toBe(304);
+  expect(await status("*")).toBe(304);
+  expect(await status('"other"')).toBe(200);
+});
+
 it("сохраняет имя файла в UTF-8 без пути и по длине колонки", async () => {
   const database = mockDatabase();
   app = await setupBoardApp(database);
@@ -180,6 +208,64 @@ it("не делает файл готовым, если доску удалил�
   const response = await upload(app.url, png, "image/png");
 
   expect(response.status).toBe(404);
+  expect([...database.assets.values()]).toMatchObject([{ status: "deleted" }]);
+  expect(await readdir(join(app.storageDir, "boards", boardId))).toEqual([]);
+});
+
+it("не делает файл готовым, если доску перенесли в корзину во время загрузки", async () => {
+  const database = mockDatabase();
+  app = await setupBoardApp(database);
+  const create = database.asset.create.getMockImplementation()!;
+  database.asset.create.mockImplementationOnce(async (query) => {
+    const record = await create(query);
+    database.boards.set(boardId, {
+      ...database.boards.get(boardId)!,
+      deleted_at: new Date(),
+      deleted_by: ownerId,
+    });
+    return record;
+  });
+
+  const response = await upload(app.url, png, "image/png");
+
+  expect(response.status).toBe(404);
+  expect([...database.assets.values()]).toMatchObject([{ status: "deleted" }]);
+  expect(await readdir(join(app.storageDir, "boards", boardId))).toEqual([]);
+});
+
+it("не привязывает файл к доске с тем же id в другом пространстве", async () => {
+  const database = mockDatabase();
+  app = await setupBoardApp(database);
+  const create = database.asset.create.getMockImplementation()!;
+  database.asset.create.mockImplementationOnce(async (query) => {
+    const record = await create(query);
+    database.boards.set(boardId, {
+      ...database.boards.get(boardId)!,
+      workspace_id: crypto.randomUUID(),
+    });
+    return record;
+  });
+
+  const response = await upload(app.url, png, "image/png");
+
+  expect(response.status).toBe(404);
+  expect([...database.assets.values()]).toMatchObject([{ status: "deleted" }]);
+  expect(await readdir(join(app.storageDir, "boards", boardId))).toEqual([]);
+});
+
+it("не делает файл готовым, если автор потерял право правки во время загрузки", async () => {
+  const database = mockDatabase(guestId, "editor");
+  app = await setupBoardApp(database);
+  const create = database.asset.create.getMockImplementation()!;
+  database.asset.create.mockImplementationOnce(async (query) => {
+    const record = await create(query);
+    database.members.set(guestId, "viewer");
+    return record;
+  });
+
+  const response = await upload(app.url, png, "image/png");
+
+  expect(response.status).toBe(403);
   expect([...database.assets.values()]).toMatchObject([{ status: "deleted" }]);
   expect(await readdir(join(app.storageDir, "boards", boardId))).toEqual([]);
 });
@@ -246,6 +332,70 @@ it("дочищает брошенные загрузки и повторяет �
   ]);
 
   await app.get(AssetsService).sweep();
+  expect(database.assets.get(created.id)).toMatchObject({ status: "deleted" });
+  expect(await readdir(join(app.storageDir, "boards", boardId))).toEqual([]);
+});
+
+it("дочистка не удаляет файл загрузки, которая успела стать готовой", async () => {
+  const database = mockDatabase();
+  app = await setupBoardApp(database);
+  const created = BoardFileSchema.parse(
+    await (await upload(app.url, png, "image/png")).json(),
+  );
+  database.assets.set(created.id, {
+    ...database.assets.get(created.id)!,
+    status: "pending",
+  });
+  const storage = app.get(FileStorage);
+  const remove = storage.remove.bind(storage);
+  let finalized = false;
+  vi.spyOn(storage, "remove").mockImplementation(async (key) => {
+    finalized = await database.asset
+      .update({
+        where: { id: created.id, status: "pending", deleted_at: null },
+        data: { status: "ready" },
+      })
+      .then(
+        () => true,
+        () => false,
+      );
+    return remove(key);
+  });
+
+  await app.get(AssetsService).sweep();
+
+  expect(finalized).toBe(false);
+  expect(database.assets.get(created.id)).toMatchObject({ status: "deleted" });
+});
+
+it("сбой удаления старых файлов не мешает дочистить остальные", async () => {
+  const database = mockDatabase();
+  app = await setupBoardApp(database);
+  const created = BoardFileSchema.parse(
+    await (await upload(app.url, png, "image/png")).json(),
+  );
+  const template = database.assets.get(created.id)!;
+  for (let index = 0; index < 100; index += 1) {
+    const id = `0-${String(index).padStart(3, "0")}`;
+    database.assets.set(id, {
+      ...template,
+      id,
+      path: `boards/broken/${id}`,
+      status: "deleting",
+      created_at: new Date("2026-12-01T00:00:00.000Z"),
+    });
+  }
+  database.assets.set(created.id, { ...template, status: "deleting" });
+  const storage = app.get(FileStorage);
+  const remove = storage.remove.bind(storage);
+  vi.spyOn(storage, "remove").mockImplementation((key) =>
+    key.startsWith("boards/broken/")
+      ? Promise.reject(new Error("Нет прав на папку"))
+      : remove(key),
+  );
+
+  await app.get(AssetsService).sweep();
+
   expect(database.assets.get(created.id)).toMatchObject({ status: "deleted" });
   expect(await readdir(join(app.storageDir, "boards", boardId))).toEqual([]);
 });

@@ -10,7 +10,7 @@ import {
   Server,
 } from "socket.io";
 import { io } from "socket.io-client";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import {
   Awareness,
   applyAwarenessUpdate,
@@ -21,6 +21,7 @@ import * as Y from "yjs";
 import { BoardsService } from "../src/modules/boards/boards.service.js";
 import { BoardRoomsService } from "../src/modules/boards/sync/board-rooms.service.js";
 import {
+  BusyBoardDocumentStore,
   InMemoryBoardDocumentStore,
   appOrigin,
   boardId,
@@ -297,6 +298,7 @@ it("пересылает присутствие с именем из сесси�
   const first = await join();
   const second = await join();
   const own = new Awareness(first.document);
+  onTestFinished(() => own.destroy());
   // Клиент пытается назваться чужим именем и цветом.
   own.setLocalState({
     "apeiro:board": {
@@ -312,6 +314,7 @@ it("пересылает присутствие с именем из сесси�
     encodeAwarenessUpdate(own, [first.document.clientID]),
   );
   const peers = new Awareness(second.document);
+  onTestFinished(() => peers.destroy());
   applyAwarenessUpdate(peers, new Uint8Array(await received), "remote");
   expect(peers.getStates().get(first.document.clientID)).toEqual({
     "apeiro:board": {
@@ -327,6 +330,7 @@ it("пересылает присутствие с именем из сесси�
   });
 
   const stranger = new Awareness(new Y.Doc());
+  onTestFinished(() => stranger.destroy());
   stranger.setLocalState({ "apeiro:board": { user: { name: "Чужой" } } });
   const rejected = next<string>(first.socket, "apeiro:error");
   first.socket.emit(
@@ -383,6 +387,7 @@ it("отключает при потоке изменений и молча ре
   const other = await join();
   const watcher = await join();
   const presence = new Awareness(other.document);
+  onTestFinished(() => presence.destroy());
   let heard = 0;
   watcher.socket.on("apeiro:awareness", () => {
     heard += 1;
@@ -517,6 +522,42 @@ it("не отвечает успехом на вход, правку из кот
   });
 });
 
+it("не теряет правку, разосланную до ответа на вход", async () => {
+  const { app, store } = await start();
+  const writer = await join();
+  const rooms = app.get(BoardRoomsService);
+  const syncClient = rooms.syncClient.bind(rooms);
+  vi.spyOn(rooms, "syncClient").mockImplementationOnce(async (...args) => {
+    const state = await syncClient(...args);
+    writer.document.getMap("elements").set("sticky", "Идея");
+    await vi.waitFor(() => expect(store.journal).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    return state;
+  });
+
+  const guest = await join();
+
+  await vi.waitFor(() =>
+    expect(guest.document.getMap("elements").get("sticky")).toBe("Идея"),
+  );
+});
+
+it("пускает на доску, пока участники правят без пауз", async () => {
+  const store = new BusyBoardDocumentStore();
+  const { app } = await start(store);
+  await join();
+  const room = await app.get(BoardRoomsService).open(boardId);
+  store.room = room;
+  store.edits = 1_000;
+  room.document.getMap("elements").set("sticky", "Идея");
+
+  const guest = await join();
+
+  expect(store.edits).toBeGreaterThan(0);
+  expect(guest.document.getMap("elements").get("sticky")).toBe("Идея");
+  store.edits = 0;
+});
+
 it("после неудачного первого входа освобождает клиент документа и канал", async () => {
   await start(undefined, "viewer");
   const owner = await join();
@@ -526,7 +567,13 @@ it("после неудачного первого входа освобожда
 
   await expect(sync(rejected, offline)).resolves.toMatchObject({ ok: false });
 
-  const heard = silence(rejected, "apeiro:update");
+  const witness = await join();
+  const heard = silence(
+    rejected,
+    "apeiro:update",
+    200,
+    next(witness.socket, "apeiro:update"),
+  );
   owner.document.getMap("elements").set("sticky", "Идея");
   await expect(heard).resolves.toBe(true);
 
@@ -552,7 +599,13 @@ it("не пускает на доску, доступ к которой закр
   });
 
   const writer = await join();
-  const heard = silence(socket, "apeiro:update");
+  const witness = await join();
+  const heard = silence(
+    socket,
+    "apeiro:update",
+    200,
+    next(witness.socket, "apeiro:update"),
+  );
   writer.document.getMap("elements").set("sticky", "Идея");
   await expect(heard).resolves.toBe(true);
 });
@@ -646,21 +699,23 @@ it("отклоняет правку, после которой документ 
 });
 
 it("не пропускает сверх лимита правки, которые ждут пропущенную", async () => {
-  const { store } = await start();
+  const { app, store } = await start();
   const socket = await connect();
   const document = new Y.Doc();
   await sync(socket, document);
+  const applied = vi.spyOn(app.get(BoardRoomsService), "applyClientUpdate");
   const updates: Uint8Array[] = [];
   document.on("update", (update: Uint8Array) => updates.push(update));
   const elements = document.getMap("apeiro:elements");
-  elements.set("first", "x");
-  elements.set("second", "y".repeat(5 * 1024 * 1024));
-  elements.set("third", "z".repeat(5 * 1024 * 1024));
+  elements.set("first", "x".repeat(3 * 1024 * 1024));
+  elements.set("second", "y".repeat(3 * 1024 * 1024));
+  elements.set("third", "z".repeat(3 * 1024 * 1024));
   const [first, second, third] = updates;
 
-  const rejected = next<string>(socket, "apeiro:error");
   socket.emit("apeiro:update", second);
   socket.emit("apeiro:update", third);
+  await vi.waitFor(() => expect(applied).toHaveReturnedTimes(2));
+  const rejected = next<string>(socket, "apeiro:error");
   socket.emit("apeiro:update", first);
 
   await expect(rejected).resolves.toBe("Доска слишком большая");
@@ -684,6 +739,34 @@ it("отключает сокет, у которого копится слишк
   await vi.waitFor(() => expect(socket.connected).toBe(false));
 });
 
+it("не шлёт правки доски, пока повторно проверяет доступ", async () => {
+  const { app } = await start(undefined, "viewer");
+  const owner = await join();
+  const watcher = await join();
+  const guest = await connect(guestCookie);
+  const boards = app.get(BoardsService);
+  const getAccess = boards.getAccess.bind(boards);
+  vi.spyOn(boards, "getAccess")
+    .mockImplementationOnce(getAccess)
+    .mockImplementationOnce(async () => {
+      owner.document.getMap("apeiro:elements").set("sticky", "Идея");
+      await vi.waitFor(() =>
+        expect(watcher.document.getMap("apeiro:elements").get("sticky")).toBe(
+          "Идея",
+        ),
+      );
+      throw new NotFoundException("Доска не найдена");
+    });
+  const heard = vi.fn<() => void>();
+  guest.on("apeiro:update", heard);
+
+  await expect(sync(guest, new Y.Doc())).resolves.toEqual({
+    ok: false,
+    error: "Доска не найдена",
+  });
+  expect(heard).not.toHaveBeenCalled();
+});
+
 it("не публикует присутствие участника, доступ которого закрыли", async () => {
   const { app } = await start(undefined, "viewer");
   const owner = await join();
@@ -694,6 +777,7 @@ it("не публикует присутствие участника, дост�
   const now = Date.now();
   vi.spyOn(Date, "now").mockReturnValue(now + 11_000);
   const presence = new Awareness(guest.document);
+  onTestFinished(() => presence.destroy());
   presence.setLocalState({ cursor: { x: 1, y: 2 } });
 
   const heard = silence(owner.socket, "apeiro:awareness", 300);
@@ -734,21 +818,24 @@ it("не проверяет доступ сокета, который отклю
     const guest = await connect(guestCookie);
     const boards = app.get(BoardsService);
     const getAccess = boards.getAccess.bind(boards);
+    const rooms = app.get(BoardRoomsService);
+    const left = vi.spyOn(rooms, "leave");
     const access = vi
       .spyOn(boards, "getAccess")
       .mockImplementationOnce(getAccess)
       .mockImplementationOnce(async (...args) => {
         guest.disconnect();
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        await vi.waitFor(() => expect(left).toHaveBeenCalledTimes(1));
         return getAccess(...args);
       });
-    const syncClient = vi.spyOn(app.get(BoardRoomsService), "syncClient");
+    const syncClient = vi.spyOn(rooms, "syncClient");
 
     await expect(sync(guest, new Y.Doc())).rejects.toThrow(
       "socket has been disconnected",
     );
-    await vi.waitFor(() => expect(syncClient).toHaveBeenCalledOnce());
-    await syncClient.mock.results[0]?.value;
+    await vi.waitFor(() => expect(access).toHaveBeenCalledTimes(2));
+    await access.mock.results[1]?.value;
+    await Promise.allSettled(syncClient.mock.results.map(({ value }) => value));
     await vi.advanceTimersByTimeAsync(30_000);
 
     expect(access).toHaveBeenCalledTimes(2);

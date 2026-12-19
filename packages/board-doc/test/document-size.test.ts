@@ -42,3 +42,16 @@ it("разрешает уменьшать документ, который уж�
     exceedsDocumentSize(document, textUpdate(document, "a", "x"), 1_000),
   ).toBe(false);
 });
+
+it("меряет копию с той же сборкой мусора, что у документа", () => {
+  const document = new Y.Doc({ gc: false });
+  Y.applyUpdate(document, textUpdate(document, "a", "x".repeat(2_000)));
+
+  expect(
+    exceedsDocumentSize(
+      document,
+      textUpdate(document, "a", "y".repeat(1_000)),
+      2_500,
+    ),
+  ).toBe(true);
+});
