@@ -131,8 +131,11 @@ export class BoardConnection {
       this.clientId = clientId;
       this.role = role;
       try {
-        await this.socket.join(room.channel);
+        await this.socket.join(
+          entered ? [room.channel, room.pendingRoom] : room.channel,
+        );
         const access = await this.boards.getAccess(this.user, roomId);
+        await this.socket.leave(room.pendingRoom);
         this.role = access.role;
         this.accessCheckedAt = Date.now();
         const state = await this.rooms.syncClient(
@@ -148,6 +151,7 @@ export class BoardConnection {
           this.room = undefined;
           this.clientId = undefined;
           await this.socket.leave(room.channel);
+          await this.socket.leave(room.pendingRoom);
           this.rooms.leave(room, this.socket, clientId);
         }
         throw error;

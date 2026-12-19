@@ -5,10 +5,12 @@ import type {
 import type { Server, Socket } from "socket.io";
 
 import type { SocketUserData } from "../../auth/socket-auth.js";
+import type { VersionEditor } from "./board-document.store.js";
 
 export type BoardServerSideEvents = {
   "board:update": (boardId: string, update: Uint8Array) => void;
   "board:awareness": (boardId: string, update: Uint8Array) => void;
+  "board:edits": (boardId: string, editors: VersionEditor[]) => void;
 };
 
 export type BoardSocket = Socket<
