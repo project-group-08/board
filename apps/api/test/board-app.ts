@@ -328,7 +328,7 @@ export function mockDatabase(
   }: {
     where: Partial<Pick<AssetRow, "board_id" | "status" | "deleted_at">> & {
       id: string;
-      board?: { deleted_at: null; workspace_id?: string };
+      board?: { deleted_at: null };
     };
     data: Partial<Pick<AssetRow, "status" | "deleted_at">>;
   }) => {
@@ -339,10 +339,7 @@ export function mockDatabase(
       Object.entries(where).some(
         ([field, value]) => current[field as keyof AssetRow] !== value,
       ) ||
-      (board &&
-        (owner?.deleted_at !== null ||
-          (board.workspace_id !== undefined &&
-            owner.workspace_id !== board.workspace_id)))
+      (board && owner?.deleted_at !== null)
     ) {
       return Promise.reject(notFound());
     }

@@ -2,13 +2,14 @@ import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 
 import {
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
   PayloadTooLargeException,
   UnsupportedMediaTypeException,
 } from "@nestjs/common";
-import { FILE_MIME_TYPES } from "@tabula/contracts/common";
+import { FILE_MIME_TYPES, canEditBoard } from "@tabula/contracts/common";
 import {
   type BoardFile,
   type FileMime,
@@ -18,7 +19,7 @@ import {
 
 import { type Asset, Prisma } from "../../generated/prisma/client.js";
 import { PrismaService } from "../../prisma/prisma.service.js";
-import type { BoardAccess } from "../boards/boards.service.js";
+import { type BoardAccess, BoardsService } from "../boards/boards.service.js";
 import { AssetsService } from "./assets.service.js";
 import { parseByteRange } from "./byte-range.js";
 import { matchesEntityTag } from "./entity-tag.js";
@@ -40,6 +41,7 @@ export class FilesService {
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(FileStorage) private readonly storage: FileStorage,
     @Inject(AssetsService) private readonly assets: AssetsService,
+    @Inject(BoardsService) private readonly boards: BoardsService,
   ) {}
 
   async upload(
@@ -63,16 +65,22 @@ export class FilesService {
         file,
       );
 
-      const record = await this.prisma.asset
-        .update({
-          where: {
-            id,
-            board_id: board.id,
-            status: "pending",
-            deleted_at: null,
-            board: { deleted_at: null, workspace_id: board.workspace_id },
-          },
-          data: { status: "ready" },
+      const record = await this.boards
+        .getAccess(user, board.id)
+        .then(({ role }) => {
+          if (!canEditBoard(role)) {
+            throw new ForbiddenException("Недостаточно прав на доске");
+          }
+          return this.prisma.asset.update({
+            where: {
+              id,
+              board_id: board.id,
+              status: "pending",
+              deleted_at: null,
+              board: { deleted_at: null },
+            },
+            data: { status: "ready" },
+          });
         })
         .catch(async (error: unknown) => {
           await this.assets.discard({ id, path });

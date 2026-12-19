@@ -253,6 +253,23 @@ it("не привязывает файл к доске с тем же id в др
   expect(await readdir(join(app.storageDir, "boards", boardId))).toEqual([]);
 });
 
+it("не делает файл готовым, если автор потерял право правки во время загрузки", async () => {
+  const database = mockDatabase(guestId, "editor");
+  app = await setupBoardApp(database);
+  const create = database.asset.create.getMockImplementation()!;
+  database.asset.create.mockImplementationOnce(async (query) => {
+    const record = await create(query);
+    database.members.set(guestId, "viewer");
+    return record;
+  });
+
+  const response = await upload(app.url, png, "image/png");
+
+  expect(response.status).toBe(403);
+  expect([...database.assets.values()]).toMatchObject([{ status: "deleted" }]);
+  expect(await readdir(join(app.storageDir, "boards", boardId))).toEqual([]);
+});
+
 it("удаление пространства убирает файлы его досок из хранилища", async () => {
   const database = mockDatabase();
   app = await setupBoardApp(database);
