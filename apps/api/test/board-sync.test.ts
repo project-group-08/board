@@ -522,6 +522,26 @@ it("не отвечает успехом на вход, правку из кот
   });
 });
 
+it("не теряет правку, разосланную до ответа на вход", async () => {
+  const { app, store } = await start();
+  const writer = await join();
+  const rooms = app.get(BoardRoomsService);
+  const syncClient = rooms.syncClient.bind(rooms);
+  vi.spyOn(rooms, "syncClient").mockImplementationOnce(async (...args) => {
+    const state = await syncClient(...args);
+    writer.document.getMap("elements").set("sticky", "Идея");
+    await vi.waitFor(() => expect(store.journal).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    return state;
+  });
+
+  const guest = await join();
+
+  await vi.waitFor(() =>
+    expect(guest.document.getMap("elements").get("sticky")).toBe("Идея"),
+  );
+});
+
 it("пускает на доску, пока участники правят без пауз", async () => {
   const store = new BusyBoardDocumentStore();
   const { app } = await start(store);

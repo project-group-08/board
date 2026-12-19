@@ -59,6 +59,9 @@ export async function joinBoard(
 ) {
   const socket = await connectSocket(server, cookie);
   const document = new Y.Doc();
+  socket.on("apeiro:update", (update: Uint8Array) => {
+    Y.applyUpdate(document, new Uint8Array(update), "remote");
+  });
   const reply = await sync(socket, document, roomId);
   if (!reply.ok) {
     throw new Error(reply.error);
@@ -68,9 +71,6 @@ export async function joinBoard(
     if (origin !== "remote") {
       socket.emit("apeiro:update", update);
     }
-  });
-  socket.on("apeiro:update", (update: Uint8Array) => {
-    Y.applyUpdate(document, new Uint8Array(update), "remote");
   });
   return { socket, document };
 }
